@@ -4,6 +4,9 @@ Les nouveautés de chaque version de Mathéo. La section d'une version sert auss
 
 ## [Unreleased]
 
+- **Il montre l’exemple** : quand il te conseille de bouger, il le fait avec toi. Il marche sur place, lève les genoux, se hausse sur la pointe des pieds, s’étire les feuilles au ciel, roule et hausse les épaules, penche la tête, fait le moulin… Pour la posture, il s’avachit puis se redresse ; pour les yeux, il regarde au loin puis les ferme ; pour respirer, il gonfle en levant les feuilles et souffle de petits nuages. Paloma et Hélio lèvent aussi les bras.
+- **Corrigé sous Windows** : les boutons réduire, agrandir et fermer des autres fenêtres apparaissaient en double tant qu’il tournait.
+
 ## [0.4.0] - 2026-11-24
 
 - **Tes verres d’eau du jour** : chaque arrosage compte (« Et de 3 verres d’eau aujourd’hui ! »), et le soir il fait le bilan, sans jamais faire la morale si tu n’as rien bu.

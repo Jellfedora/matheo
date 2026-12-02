@@ -398,6 +398,28 @@ mod care_tests {
     }
 
     #[test]
+    fn each_moving_advice_has_its_gesture() {
+        use super::{Gesture, MOVES, Own, Said, gesture_of, matheo_tip, pose};
+        for lang in crate::i18n::Lang::ALL {
+            // One gesture for each, in the same order (see `MOVES`).
+            assert_eq!(lang.strings().matheo_moves.len(), MOVES.len());
+        }
+        let t = crate::i18n::Lang::ALL[0].strings();
+        assert_eq!(gesture_of(Said::Tip(3)), Some(Gesture::Reach));
+        assert_eq!(matheo_tip(crate::i18n::Lang::ALL[0], 3), t.matheo_moves[1]);
+        // Water: no gesture; sitting up and the eyes: theirs.
+        assert_eq!(gesture_of(Said::Tip(2)), None);
+        assert_eq!(gesture_of(Said::Own(Own::Posture)), Some(Gesture::SitUp));
+        // Every gesture stays near him (no flying off, no tipping over).
+        for g in MOVES {
+            for k in 0..400 {
+                let p = pose(g, k as f32 * 0.05);
+                assert!(p.lift.abs() <= 12.0 && p.squash.abs() <= 0.25 && p.lean.abs() <= 0.31 && (0.0..=1.0).contains(&p.reach), "{g:?} {p:?}");
+            }
+        }
+    }
+
+    #[test]
     fn shaking_him_keeps_his_words() {
         use super::{Care, Said};
         use std::time::{Duration, Instant};

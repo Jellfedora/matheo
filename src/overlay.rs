@@ -345,6 +345,7 @@ impl Plant {
             skin: Skin::Classic,
             sink: 0.0,
             feast: None,
+            reach: 0.0,
             wilt: self.wilt(),
         }
     }
@@ -762,6 +763,8 @@ struct Look {
     sink: f32,
     /// The season's outfit he wears: Paloma and Hélio add a touch of their own (see `skins.rs`).
     feast: Option<Season>,
+    /// His leaves raised (0 to 1), showing a stretch (see `antics.rs`).
+    reach: f32,
 }
 
 fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, look: Look) {
@@ -883,7 +886,7 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
                 let sway = (now * speed + k as f64 * 0.9).sin() as f32 * if held { 0.25 } else { 0.08 };
                 let len = len * (1.0 - 0.15 * look.wilt) * (1.0 - 0.7 * look.hide);
                 let bend = if angle.abs() < 0.3 { droop * 0.6 } else { 0.0 };
-                let mut a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.6 * look.hide) + bend + sway + look.tilt;
+                let mut a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.6 * look.hide) * (1.0 - 0.75 * look.reach) + bend + sway + look.tilt;
                 if waving == Some(k) {
                     a = -std::f32::consts::FRAC_PI_2 + look.wave * (0.75 + (now * 12.0).sin() as f32 * 0.35) + look.tilt;
                 }
@@ -1121,6 +1124,8 @@ enum Demo {
     Hello,
     /// His advice (the watering can with water).
     Advice,
+    /// His moving advice, shown (see `gesture`): the next one each time.
+    Moves,
     /// Popping out of the bottom of the screen, as he may arrive at the start.
     Pop,
     Say(Own),
@@ -1200,7 +1205,7 @@ fn tour_from(lang: crate::i18n::Lang) -> Option<usize> {
     tour_steps(lang).iter().position(|(label, _)| label.to_lowercase().contains(&word)).and_then(|k| k.checked_sub(1))
 }
 
-const DEMOS: [(&str, Demo); 26] = [
+const DEMOS: [(&str, Demo); 27] = [
     ("Tout voir, l’un après l’autre", Demo::Tour),
     ("Parachute", Demo::Chute),
     ("Arrivée par le bas", Demo::Pop),
@@ -1211,6 +1216,7 @@ const DEMOS: [(&str, Demo); 26] = [
     ("Prénom retenu", Demo::Say(Own::Named)),
     ("Nouveautés de la version", Demo::Say(Own::News)),
     ("Un conseil", Demo::Advice),
+    ("Un geste (le suivant, 15 en tout)", Demo::Moves),
     ("Pause du matin", Demo::Say(Own::Clock(0))),
     ("Repas", Demo::Say(Own::Clock(1))),
     ("Pause de l’aprèm", Demo::Say(Own::Clock(2))),
@@ -1437,6 +1443,12 @@ impl Overlay {
             }
             Demo::Hello => m.tip = Some((if cfg!(target_os = "macos") && !crate::access::allowed() { Said::Dock } else { Said::Hi }, now)),
             Demo::Advice => m.advise(),
+            Demo::Moves => {
+                // His moving advice, the next one each time (see `MOVES`).
+                static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % MOVES.len();
+                m.tip = Some((Said::Tip(2 * k + 1), now));
+            }
             Demo::Pop => self.pop = Some(now),
             Demo::Say(own) => m.tip = Some((Said::Own(own), now)),
             Demo::Tour => self.tour = Some((None, now - Duration::from_secs(10))),
@@ -2059,7 +2071,9 @@ impl eframe::App for Overlay {
         }
         let tour = self.tour_tick();
         let m = &self.matheo;
-        let mut look = Look { gaze: self.gaze, skin: self.settings.skin, ..self.antics.dress(m.look(m.tired.0, m.friday), m) };
+        // His eyes on the pointer near him, unless a gesture of his looks elsewhere.
+        let dressed = self.antics.dress(m.look(m.tired.0, m.friday), m);
+        let mut look = Look { gaze: if dressed.gaze == Vec2::ZERO { self.gaze } else { dressed.gaze }, skin: self.settings.skin, ..dressed };
         match tour.as_ref().map(|t| t.3) {
             Some(Step::Wilt(w)) => look.wilt = w,
             Some(Step::Tired) => look.tired = true,
@@ -2738,6 +2752,28 @@ mod care_tests {
     }
 
     #[test]
+    fn each_moving_advice_has_its_gesture() {
+        use super::{Gesture, MOVES, Own, Said, gesture_of, matheo_tip, pose};
+        for lang in crate::i18n::Lang::ALL {
+            // One gesture for each, in the same order (see `MOVES`).
+            assert_eq!(lang.strings().matheo_moves.len(), MOVES.len());
+        }
+        let t = crate::i18n::Lang::ALL[0].strings();
+        assert_eq!(gesture_of(Said::Tip(3)), Some(Gesture::Reach));
+        assert_eq!(matheo_tip(crate::i18n::Lang::ALL[0], 3), t.matheo_moves[1]);
+        // Water: no gesture; sitting up and the eyes: theirs.
+        assert_eq!(gesture_of(Said::Tip(2)), None);
+        assert_eq!(gesture_of(Said::Own(Own::Posture)), Some(Gesture::SitUp));
+        // Every gesture stays near him (no flying off, no tipping over).
+        for g in MOVES {
+            for k in 0..400 {
+                let p = pose(g, k as f32 * 0.05);
+                assert!(p.lift.abs() <= 12.0 && p.squash.abs() <= 0.25 && p.lean.abs() <= 0.31 && (0.0..=1.0).contains(&p.reach), "{g:?} {p:?}");
+            }
+        }
+    }
+
+    #[test]
     fn shaking_him_keeps_his_words() {
         use super::{Care, Said};
         use std::time::{Duration, Instant};
@@ -3288,8 +3324,9 @@ fn paint_cactus(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &dyn 
         .enumerate()
         .map(|(k, &(s, high, len))| {
             let y = h * high;
-            let mut rise = len * (1.0 - 1.7 * droop) + flap * s;
-            let mut out = w + 7.0;
+            // Raised (showing a stretch): up higher, closer to him.
+            let mut rise = len * (1.0 - 1.7 * droop) + flap * s + 10.0 * look.reach;
+            let mut out = w + 7.0 - 3.0 * look.reach;
             if k < 2 && look.wave != 0.0 && s == look.wave.signum() {
                 rise = len + 6.0;
                 out += (t * 12.0).sin() * 3.0;
@@ -3379,7 +3416,8 @@ fn paint_sunflower(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &d
     for (k, &(along, side)) in leaves.iter().take(2 + look.extra.min(3)).enumerate() {
         let base = main[(along * 12.0).round() as usize];
         let wiggle = (now * speed + k as f64 * 0.9).sin() as f32 * if look.held { 0.3 } else { 0.08 };
-        let mut a = side * (1.0 + droop * 0.7) + wiggle;
+        // Raised (showing a stretch): pointing up.
+        let mut a = side * (1.0 + droop * 0.7) * (1.0 - 0.7 * look.reach) + wiggle;
         if !waved && look.wave != 0.0 && side == look.wave.signum() {
             waved = true;
             a = side * (0.5 + (t * 12.0).sin() * 0.35);
@@ -3804,6 +3842,10 @@ struct Antics {
     /// Landed: when, how hard (0 to 1).
     landed: Option<(Instant, f32)>,
     seed: u64,
+    /// Breathing out: the little clouds of air from his mouth (where, since when, drifting which
+    /// way), the last one when.
+    blown: Vec<(Pos2, Instant, f32)>,
+    blew: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
@@ -3920,8 +3962,20 @@ impl Antics {
         }
         self.air = air;
         self.vy = plant.vy;
-        let acting = matches!(plant.tip, Some((Said::Own(Own::Breathe | Own::Posture | Own::Back), _)));
-        acting || self.chute.is_some() || !self.puffs.is_empty() || self.landed.is_some()
+        // Breathing out (with you, or showing it): little clouds of air from his mouth.
+        let out = match plant.tip {
+            Some((Said::Own(Own::Breathe), since)) => breath(since.elapsed().as_secs_f32()).is_some_and(|(_, breathing_in, _, full)| !breathing_in && full > 0.15),
+            tip => gesture(tip).is_some_and(|(g, t)| pose(g, t).puff),
+        };
+        if out && !air && !held && self.blew.is_none_or(|t| t.elapsed() >= Duration::from_millis(BLOW_EVERY)) {
+            self.blew = Some(moment);
+            let way = if self.roll().is_multiple_of(2) { -1.0 } else { 1.0 };
+            let drift = way * (0.3 + (self.roll() % 10) as f32 / 20.0);
+            self.blown.push((at - Vec2::new(0.0, 9.0), moment, drift));
+        }
+        self.blown.retain(|b| b.1.elapsed().as_secs_f32() < BLOWN_LASTS);
+        let acting = matches!(plant.tip, Some((Said::Own(Own::Breathe | Own::Back), _))) || plant.tip.is_some_and(|(said, _)| gesture_of(said).is_some());
+        acting || self.chute.is_some() || !self.puffs.is_empty() || !self.blown.is_empty() || self.landed.is_some()
     }
 
     /// His look with the antics: eyes wide in the air (but calm under his parachute), squashed and
@@ -3931,23 +3985,34 @@ impl Antics {
         if self.air && !matches!(self.chute, Some(Chute::Open(..))) && speed > 400.0 && !look.dizzy {
             look.held = true;
         }
-        // What he says of his own, acted: breathing with you (taller breathing in), sitting up
-        // straight, hopping, glad, to see you back.
+        // What he says, acted: breathing with you (taller breathing in, his leaves up), what he
+        // advises shown (see `gesture`), hopping, glad, to see you back.
         let upright = look.tilt.abs() < 0.3 && self.landed.is_none();
+        if upright && let Some((g, t)) = gesture(plant.tip) {
+            let p = pose(g, t);
+            look.squash = p.squash;
+            // Stretched or squashed onto his foot, not around his middle.
+            look.hop += p.lift - 20.0 * p.squash;
+            look.tilt += p.lean;
+            look.reach = p.reach;
+            if p.wave != 0.0 {
+                look.wave = p.wave;
+            }
+            if let Some(gaze) = p.gaze {
+                look.gaze = gaze;
+            }
+            look.glad |= p.closed;
+        }
         match plant.tip {
             Some((Said::Own(Own::Breathe), since)) if upright => {
-                // Full of air: taller, wider at the top, his eyes closed with pleasure.
+                // Full of air: taller, wider at the top, his leaves up, his eyes closed with pleasure.
                 if let Some((_, _, _, full)) = breath(since.elapsed().as_secs_f32()) {
                     let w = -0.2 * full;
                     look.squash = w;
                     look.hop -= 20.0 * w;
+                    look.reach = 0.7 * full;
                     look.glad = full > 0.5;
                 }
-            }
-            Some((Said::Own(Own::Posture), since)) if upright && since.elapsed().as_secs_f32() < 2.0 => {
-                let w = -0.12 * (since.elapsed().as_secs_f32() / 2.0 * std::f32::consts::PI).sin();
-                look.squash = w;
-                look.hop -= 20.0 * w;
             }
             Some((Said::Own(Own::Back), since)) => {
                 look.glad = true;
@@ -4015,6 +4080,174 @@ fn paint_antics_front(painter: &egui::Painter, antics: &Antics, size: f32, origi
         let c = at - origin + Vec2::new(way * 16.0 * f, -9.0 * f) * u;
         let alpha = (120.0 * (1.0 - f)) as u8;
         painter.circle_filled(c, (3.0 + 6.0 * f) * u, Color32::from_rgba_unmultiplied(205, 195, 180, alpha));
+    }
+    // His breath: little clouds rising, swelling, fading.
+    for &(at, since, way) in &antics.blown {
+        let f = since.elapsed().as_secs_f32() / BLOWN_LASTS;
+        let c = at - origin + Vec2::new(way * 22.0 * f + (f * 9.0).sin() * 1.5, -26.0 * f) * u;
+        let alpha = (150.0 * (1.0 - f) * (f * 8.0).min(1.0)) as u8;
+        painter.circle_filled(c, (1.8 + 4.5 * f) * u, Color32::from_rgba_unmultiplied(225, 238, 255, alpha));
+        painter.circle_stroke(c, (1.8 + 4.5 * f) * u, Stroke::new(0.8 * u, Color32::from_rgba_unmultiplied(150, 185, 225, alpha)));
+    }
+}
+
+/// What he shows of what he advises (Ronnie's Mathéo only says it): moving, sitting up, the eyes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Gesture {
+    /// A few steps on the spot, waddling.
+    Walk,
+    /// Marching on the spot, knees up: higher hops.
+    Knees,
+    /// Up on his toes and down again.
+    Toes,
+    /// His leaves up to the sky, stretching tall.
+    Reach,
+    /// Rolling his shoulders, round and round.
+    Roll,
+    /// His shoulders up to his ears, held, let go.
+    Shrug,
+    /// His head to one side, then the other.
+    Neck,
+    /// Slumped, sitting up straight, then up towards the sun.
+    SitUp,
+    /// Looking far away, to one side then the other, then his eyes closed.
+    Far,
+    /// Breathing in deeply, then puffing out.
+    Breathe,
+    /// A leaf shaken, one side then the other.
+    Wrists,
+    /// His leaves going round like a windmill.
+    Windmill,
+}
+
+/// The gestures of his moving advice, in `matheo_moves`' order (the same in each language).
+const MOVES: [Gesture; 15] = [
+    Gesture::Walk,
+    Gesture::Reach,
+    Gesture::Roll,
+    Gesture::Far,
+    Gesture::Neck,
+    Gesture::SitUp,
+    Gesture::Walk,
+    Gesture::Breathe,
+    Gesture::Wrists,
+    Gesture::Toes,
+    Gesture::Knees,
+    Gesture::Shrug,
+    Gesture::Walk,
+    Gesture::Windmill,
+    Gesture::Walk,
+];
+
+/// A gesture shown all along at first (seconds), then a while (`GESTURE_AGAIN`) every
+/// `GESTURE_EVERY` as long as his bubble stays.
+const GESTURE_FIRST: f32 = 16.0;
+const GESTURE_EVERY: f32 = 12.0;
+const GESTURE_AGAIN: f32 = 6.0;
+/// His breath: a little cloud every that many milliseconds breathing out, each lasting (seconds).
+const BLOW_EVERY: u64 = 170;
+const BLOWN_LASTS: f32 = 1.3;
+
+/// The gesture going with what his bubble says, if any: his moving advice, sitting up, the eyes.
+fn gesture_of(said: Said) -> Option<Gesture> {
+    match said {
+        // His advice in turns: water (even), moving (odd), as `matheo_tip` picks them.
+        Said::Tip(k) if k % 2 == 1 => Some(MOVES[k / 2 % MOVES.len()]),
+        Said::Own(Own::Posture) => Some(Gesture::SitUp),
+        Said::Own(Own::Eyes) => Some(Gesture::Far),
+        _ => None,
+    }
+}
+
+/// The gesture he shows with his bubble (`tip`), and how far into it (seconds); none between two.
+fn gesture(tip: Option<(Said, Instant)>) -> Option<(Gesture, f32)> {
+    let (said, since) = tip?;
+    let g = gesture_of(said)?;
+    let t = since.elapsed().as_secs_f32();
+    let at = if t < GESTURE_FIRST { t } else { (t - GESTURE_FIRST) % GESTURE_EVERY };
+    (t < GESTURE_FIRST || at < GESTURE_AGAIN).then_some((g, at))
+}
+
+/// What a gesture does to him: lifted (points), stretched (below 0) or squashed, leaning (radians),
+/// his leaves raised (0 to 1), a leaf waved (which side), where his eyes look, closed, breathing out.
+#[derive(Clone, Copy, Default, Debug)]
+struct Pose {
+    lift: f32,
+    squash: f32,
+    lean: f32,
+    reach: f32,
+    wave: f32,
+    gaze: Option<Vec2>,
+    closed: bool,
+    puff: bool,
+}
+
+/// From 0 at `a` to 1 at `b` (seconds), smoothly.
+fn ramp(t: f32, a: f32, b: f32) -> f32 {
+    let x = ((t - a) / (b - a)).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Gesture `g`, `t` seconds into it.
+fn pose(g: Gesture, t: f32) -> Pose {
+    use std::f32::consts::{PI, TAU};
+    let rest = Pose::default();
+    match g {
+        Gesture::Walk | Gesture::Knees => {
+            // A step each half: up on one side, then on the other.
+            let step = (t * PI * 2.2).sin();
+            let (high, lean) = if g == Gesture::Knees { (10.0, 0.05) } else { (4.5, 0.1) };
+            Pose { lift: high * step.abs(), squash: -0.05 * step.abs(), lean: lean * step, ..rest }
+        }
+        Gesture::Toes => {
+            let up = (1.0 - (t * TAU / 1.1).cos()) / 2.0;
+            Pose { lift: 9.0 * up, squash: -0.1 * up, reach: 0.25 * up, ..rest }
+        }
+        Gesture::Reach => {
+            let c = t % 4.5;
+            let v = ramp(c, 0.0, 1.2) * (1.0 - ramp(c, 2.8, 4.0));
+            Pose { squash: -0.2 * v, reach: v, closed: v > 0.85, ..rest }
+        }
+        Gesture::Roll => {
+            let a = t * TAU * 0.7;
+            Pose { lift: 2.5 * (1.0 + a.sin()), squash: 0.07 * a.cos(), lean: 0.05 * a.cos(), reach: 0.12 * (1.0 + a.sin()), ..rest }
+        }
+        Gesture::Shrug => {
+            let c = t % 5.0;
+            let v = ramp(c, 0.0, 0.5) * (1.0 - ramp(c, 3.0, 3.3));
+            // Let go: a little bounce, and « ahhh ».
+            let bounce = if c > 3.2 { 0.1 * (-(c - 3.2) * 6.0).exp() * ((c - 3.2) * 18.0).cos() } else { 0.0 };
+            let shiver = if v > 0.9 { (t * 40.0).sin() * 0.012 } else { 0.0 };
+            Pose { lift: 5.0 * v, squash: -0.08 * v + bounce, lean: shiver, reach: 0.45 * v, closed: (3.2..4.6).contains(&c), ..rest }
+        }
+        Gesture::Neck => {
+            let s = (t * TAU / 5.0).sin();
+            Pose { lean: 0.3 * s, gaze: Some(Vec2::new(s * 0.6, 0.3)), closed: s.abs() > 0.85, ..rest }
+        }
+        Gesture::SitUp => {
+            let c = t % 6.0;
+            let slump = ramp(c, 0.0, 1.0) * (1.0 - ramp(c, 1.2, 1.5));
+            let straight = ramp(c, 1.2, 1.5) * (1.0 - ramp(c, 4.6, 5.6));
+            let sun = ramp(c, 3.0, 3.8) * (1.0 - ramp(c, 4.6, 5.6));
+            Pose { squash: 0.16 * slump - 0.08 * straight - 0.08 * sun, lean: 0.12 * slump, reach: sun, gaze: Some(Vec2::new(0.0, if slump > 0.3 { 0.8 } else { -0.4 })), closed: sun > 0.8, ..rest }
+        }
+        Gesture::Far => {
+            let c = t % 8.0;
+            let side = ramp(c, 2.7, 3.3) * 2.0 - 1.0;
+            let back = 1.0 - ramp(c, 5.8, 6.3);
+            Pose { lean: 0.07 * side * back, gaze: Some(Vec2::new(side * back, -0.6 * back)), closed: (6.4..7.8).contains(&c), ..rest }
+        }
+        Gesture::Breathe => {
+            // In for 4 seconds, out for 6.
+            let c = t % 10.0;
+            let full = if c < 4.0 { ramp(c, 0.0, 4.0) } else { 1.0 - ramp(c, 4.0, 10.0) };
+            Pose { squash: -0.2 * full, reach: 0.6 * full, closed: full > 0.5, puff: c > 4.2 && full > 0.15, ..rest }
+        }
+        Gesture::Wrists => Pose { wave: if ((t / 3.0) as u32).is_multiple_of(2) { 1.0 } else { -1.0 }, ..rest },
+        Gesture::Windmill => {
+            let a = t * TAU / 1.2;
+            Pose { wave: if ((t / 0.6) as u32).is_multiple_of(2) { 1.0 } else { -1.0 }, lean: 0.06 * a.sin(), reach: 0.25 * (1.0 + a.sin()), ..rest }
+        }
     }
 }
 

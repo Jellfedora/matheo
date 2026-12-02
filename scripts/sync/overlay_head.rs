@@ -256,6 +256,8 @@ enum Demo {
     Hello,
     /// His advice (the watering can with water).
     Advice,
+    /// His moving advice, shown (see `gesture`): the next one each time.
+    Moves,
     /// Popping out of the bottom of the screen, as he may arrive at the start.
     Pop,
     Say(Own),
@@ -335,7 +337,7 @@ fn tour_from(lang: crate::i18n::Lang) -> Option<usize> {
     tour_steps(lang).iter().position(|(label, _)| label.to_lowercase().contains(&word)).and_then(|k| k.checked_sub(1))
 }
 
-const DEMOS: [(&str, Demo); 26] = [
+const DEMOS: [(&str, Demo); 27] = [
     ("Tout voir, l’un après l’autre", Demo::Tour),
     ("Parachute", Demo::Chute),
     ("Arrivée par le bas", Demo::Pop),
@@ -346,6 +348,7 @@ const DEMOS: [(&str, Demo); 26] = [
     ("Prénom retenu", Demo::Say(Own::Named)),
     ("Nouveautés de la version", Demo::Say(Own::News)),
     ("Un conseil", Demo::Advice),
+    ("Un geste (le suivant, 15 en tout)", Demo::Moves),
     ("Pause du matin", Demo::Say(Own::Clock(0))),
     ("Repas", Demo::Say(Own::Clock(1))),
     ("Pause de l’aprèm", Demo::Say(Own::Clock(2))),
@@ -572,6 +575,12 @@ impl Overlay {
             }
             Demo::Hello => m.tip = Some((if cfg!(target_os = "macos") && !crate::access::allowed() { Said::Dock } else { Said::Hi }, now)),
             Demo::Advice => m.advise(),
+            Demo::Moves => {
+                // His moving advice, the next one each time (see `MOVES`).
+                static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                let k = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % MOVES.len();
+                m.tip = Some((Said::Tip(2 * k + 1), now));
+            }
             Demo::Pop => self.pop = Some(now),
             Demo::Say(own) => m.tip = Some((Said::Own(own), now)),
             Demo::Tour => self.tour = Some((None, now - Duration::from_secs(10))),
@@ -992,7 +1001,9 @@ impl eframe::App for Overlay {
         }
         let tour = self.tour_tick();
         let m = &self.matheo;
-        let mut look = Look { gaze: self.gaze, skin: self.settings.skin, ..self.antics.dress(m.look(m.tired.0, m.friday), m) };
+        // His eyes on the pointer near him, unless a gesture of his looks elsewhere.
+        let dressed = self.antics.dress(m.look(m.tired.0, m.friday), m);
+        let mut look = Look { gaze: if dressed.gaze == Vec2::ZERO { self.gaze } else { dressed.gaze }, skin: self.settings.skin, ..dressed };
         match tour.as_ref().map(|t| t.3) {
             Some(Step::Wilt(w)) => look.wilt = w,
             Some(Step::Tired) => look.tired = true,
