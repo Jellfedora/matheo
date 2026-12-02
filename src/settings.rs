@@ -21,6 +21,8 @@ pub(crate) struct Settings {
     pub skin: Skin,
     /// The version he last started as: another one, he tells what's new in it.
     pub seen: Option<String>,
+    /// His Christmas gift (see `pet.rs`).
+    pub gift: Gift,
     /// Never started yet (no file): he then starts with the computer.
     #[serde(skip)]
     pub first: bool,
@@ -28,7 +30,7 @@ pub(crate) struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { tips: true, lang: Lang::from_system(), autostart: false, hours: Hours::default(), name: None, skin: Skin::default(), seen: None, first: false }
+        Self { tips: true, lang: Lang::from_system(), autostart: false, hours: Hours::default(), name: None, skin: Skin::default(), seen: None, gift: Gift::default(), first: false }
     }
 }
 
@@ -69,6 +71,33 @@ impl Skin {
         };
         format!("{}, {what}", self.name())
     }
+}
+
+/// His Christmas gift: what you'd rather have (he asks first), whether you opened it, the pet in it
+/// out and about (his menu puts it away and back), and its name (asked once it's out; empty: not
+/// given, his menu asks).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub(crate) struct Gift {
+    pub wish: Option<Pet>,
+    pub opened: bool,
+    pub out: bool,
+    pub name: Option<String>,
+}
+
+impl Gift {
+    /// Its name, if given.
+    pub fn named(&self) -> Option<&str> {
+        self.name.as_deref().map(str::trim).filter(|n| !n.is_empty())
+    }
+}
+
+/// The pet in his gift: a husky puppy or a kitten.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Pet {
+    Dog,
+    Cat,
 }
 
 /// His time reminders: on or off, and when (minutes from midnight): the morning break, lunch, the

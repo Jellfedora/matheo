@@ -22,6 +22,7 @@ Linux (X11).
 - Vendredi après 14 h : lunettes noires. Après 23 h : fatigué, « va te coucher ». 2 h sans pause : il insiste.
 - En saison : bonnet et neige à Noël (1er–25 déc.), chapeau de fête et confettis au Nouvel an (31 déc.–2 janv.), nœud et cœurs à la Saint-Valentin, oreilles de lapin et œuf la semaine de Pâques, chapeau de sorcière et chauve-souris à Halloween (25–31 oct.).
 - Caché sur un écran qu’une autre appli remplit (un film, un jeu).
+- Son cadeau de Noël, cette année seulement (du 18 décembre 2026 au 5 janvier 2027 ; pas ouvert d’ici là, le paquet s’en va) : il demande « plutôt chien ou plutôt chat ? » (redemandé 15 min après sans réponse, ses conseils activés ou non), puis un paquet se pose à côté de lui (il le rappelle toutes les 45 min tant qu’il est fermé). Un clic l’ouvre : un chiot (dessiné en husky) ou un chaton en sort, et Mathéo demande son nom (bulle comme pour ton prénom ; son nom en étiquette quand le pointeur passe dessus). Il se balade au pied des écrans, s’assoit, dort, va voir Mathéo ; un clic dessus, un cœur. Il reste ; son menu le renomme, le range ou le ressort (`src/overlay/pet.rs`, réglage `gift`).
 - En appel (Teams, Zoom, Meet… : une appli prend le son d’un micro) : il disparaît de tous les écrans, et revient d’un bond quand tu raccroches, sans rien dire pendant 5 min.
 - Attrapé, lancé (physique, rebonds), secoué (6 allers-retours vifs) : muet 6 h.
 - Lancé : yeux ronds en vol, écrasé et rebondissant à l’atterrissage, poussière quand il tombe fort ou glisse au sol ; lâché de haut (plus de 260 pt au-dessus du sol), un parachute une fois sur trois.
@@ -40,12 +41,12 @@ l’appli et la relance.
 ## Développer
 
 - `cargo run` : le lance, à côté du Mathéo installé (un build de debug a son port, 47392, et ses réglages, `Matheo-dev`).
-- `MATHEO_GALLERY=1 cargo run` : tous ses états et ses tenues côte à côte ; `MATHEO_CLOCK=late|friday|10|12|16|17|18|saturday` force l’heure, `MATHEO_CHUTE=1` le parachute à chaque chute, `MATHEO_CARE=1` ses soins toutes les 20 s ; son menu a une page « Démo… » qui joue chaque animation et chaque phrase, `MATHEO_SEASON=christmas|newyear|valentine|easter|halloween` la tenue (builds de debug seulement).
+- `MATHEO_GALLERY=1 cargo run` : tous ses états et ses tenues côte à côte ; `MATHEO_CLOCK=late|friday|10|12|16|17|18|saturday` force l’heure, `MATHEO_CHUTE=1` le parachute à chaque chute, `MATHEO_CARE=1` ses soins toutes les 20 s ; son menu a une page « Démo… » qui joue chaque animation et chaque phrase, `MATHEO_SEASON=christmas|newyear|valentine|easter|halloween` la tenue, `MATHEO_GIFT=1` le cadeau de Noël n’importe quel jour (builds de debug seulement).
 - `cargo test`, `cargo clippy`.
 - Le test sur un bureau Windows et Linux : `gh workflow run smoke.yml` (`scripts/smoke/`) ; il démarre Mathéo, le survole, le lance, ouvre son menu, et garde des captures et son journal dans les artefacts du run (un seul écran, pas de vraie carte graphique).
 - Son journal : `matheo.log` dans le dossier de config (aussi dans son menu, « Mon journal »), refait à chaque lancement.
 - L’icône : `scripts/make-icon.py` (Pillow) écrit `assets/icon.png`, `Matheo.icns`, `matheo.ico`.
-- Le code : `src/overlay.rs` (lui, ses fenêtres, son menu, ses soins, ses tenues, ses plantes, ses animations), `src/i18n.rs` (ses phrases), `src/call.rs` (en appel ou non), `src/update.rs` (ses mises à jour).
+- Le code : `src/overlay.rs` (lui, ses fenêtres, son menu, ses soins, ses tenues, ses plantes, ses animations), `src/overlay/pet.rs` (son cadeau de Noël et l’animal), `src/i18n.rs` (ses phrases), `src/call.rs` (en appel ou non), `src/update.rs` (ses mises à jour).
 
 ## Publier
 

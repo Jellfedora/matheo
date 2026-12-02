@@ -2,9 +2,10 @@
 
 Les nouveautés de chaque version de Mathéo. La section d'une version sert aussi de notes à sa page de téléchargement.
 
-## [Unreleased]
+## [0.5.0] - 2026-12-02
 
 - **Il montre l’exemple** : quand il te conseille de bouger, il le fait avec toi. Il marche sur place, lève les genoux, se hausse sur la pointe des pieds, s’étire les feuilles au ciel, roule et hausse les épaules, penche la tête, fait le moulin… Pour la posture, il s’avachit puis se redresse ; pour les yeux, il regarde au loin puis les ferme ; pour respirer, il gonfle en levant les feuilles et souffle de petits nuages. Paloma et Hélio lèvent aussi les bras.
+- **Son cadeau de Noël** : du 18 décembre au 5 janvier, il te demande si tu es plutôt chien ou plutôt chat, puis un paquet apparaît à côté de lui. Un clic l’ouvre, et il en sort un petit chien ou un chaton. Tu lui donnes un nom, et il se balade en bas de l’écran, s’assoit, fait la sieste, vient voir Mathéo et adore les caresses (un clic sur lui). Il reste pour de bon ; le menu de Mathéo permet de le renommer, de le ranger et de le ressortir.
 - **En appel, il s’éclipse** : dès qu’un appel commence (Teams, Zoom, Meet…), il disparaît de l’écran, et revient d’un bond quand tu raccroches, sans te parler tout de suite.
 - **Plus logique au démarrage** : à peine lancé, il ne te demande plus de faire une pause ou un exercice. Il laisse passer quelques minutes, et ne rappelle l’heure de la pause, du repas ou du retour que s’il était déjà là un moment avant.
 - **Sa petite danse des feuilles** : quand tu lui dis que ça va, il la fait vraiment, au lieu de seulement l’annoncer.

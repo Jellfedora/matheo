@@ -122,6 +122,28 @@ pub struct Strings {
     pub more_shaking: &'static [&'static str],
     pub more_thanks: &'static [&'static str],
     pub more_thirsty: &'static [&'static str],
+    /// His Christmas gift (see `pet.rs`): which you'd rather (two buttons), the gift there, waiting,
+    /// opened (a puppy, a kitten), and his menu's switch for it.
+    pub matheo_ask_pet: &'static [&'static str],
+    pub pet_dog: &'static str,
+    pub pet_cat: &'static str,
+    pub matheo_gift: &'static [&'static str],
+    pub matheo_gift_waits: &'static [&'static str],
+    pub matheo_dog: &'static [&'static str],
+    pub matheo_cat: &'static [&'static str],
+    pub menu_dog: &'static str,
+    pub menu_cat: &'static str,
+    /// Naming the pet: asked in his bubble (as your name is), his joy, his menu's rows (`{pet}`: its
+    /// name).
+    pub matheo_ask_dog_name: &'static str,
+    pub matheo_ask_cat_name: &'static str,
+    pub pet_name_hint: &'static str,
+    pub pet_name_ok: &'static str,
+    pub matheo_pet_named: &'static [&'static str],
+    pub menu_pet_out: &'static str,
+    pub menu_pet_rename: &'static str,
+    pub menu_dog_name: &'static str,
+    pub menu_cat_name: &'static str,
 }
 
 pub static FR: Strings = Strings {
@@ -337,7 +359,7 @@ Clique dans la case et écris ton prénom :",
         "Tadaa ! Une nouvelle version de moi, toute fraîche. Et j’ai des surprises pour toi.",
     ],
     matheo_news: &[
-        "Coucou, c’est moi ! J’ai appris plein de nouvelles phrases, et Noël approche… j’ai une petite surprise pour les fêtes !",
+        "Coucou, c’est moi ! Maintenant, je fais les exercices avec toi, je m’éclipse pendant tes appels et je te laisse tranquille quand tu arrives. Et le 18 décembre, ouvre l’œil : j’ai un cadeau pour toi !",
     ],
     matheo_glasses_few: &[
         "Petit bilan du jour, {name} : {glasses}. Demain, on en boit un de plus ?",
@@ -448,6 +470,46 @@ Clique dans la case et écris ton prénom :",
         "Psst… ma terre est sèche comme un désert. Et ton verre, il en est où ?",
         "Un peu d’eau, s’il te plaît ? On partage : un verre pour toi, l’arrosoir pour moi.",
     ],
+    matheo_ask_pet: &[
+        "Dis-moi, {name}… tu es plutôt chien ou plutôt chat ?",
+        "Question très sérieuse, {name} : plutôt chien ou plutôt chat ?",
+    ],
+    pet_dog: "🐶 Chien",
+    pet_cat: "🐱 Chat",
+    matheo_gift: &[
+        "Joyeux Noël, {name} ! Pour fêter ça ensemble, j’ai un cadeau pour toi. Clique sur le paquet !",
+        "C’est Noël au bureau ! Regarde à côté de moi, {name} : un paquet, rien que pour toi. Ouvre-le !",
+    ],
+    matheo_gift_waits: &[
+        "Psst, {name}… ton cadeau t’attend toujours à côté de moi. Un clic dessus ?",
+        "Il y a un paquet à côté de moi qui a très envie d’être ouvert…",
+        "Tu ne l’ouvres pas, ton cadeau ? J’ai hâte que tu voies ce qu’il y a dedans !",
+    ],
+    matheo_dog: &[
+        "Surprise ! Un petit chien, rien que pour toi. Il va se balader en bas de ton écran. Un clic sur lui : il adore les caresses !",
+        "Ouaf ! C’est un petit chiot ! Il va se promener en bas de ton écran. Clique sur lui pour le caresser, {name} !",
+    ],
+    matheo_cat: &[
+        "Surprise ! Un petit chaton, rien que pour toi. Il va se balader en bas de ton écran. Un clic sur lui : il adore les câlins !",
+        "Miaou ! C’est un bébé chat ! Il va se promener en bas de ton écran. Clique sur lui pour le câliner, {name} !",
+    ],
+    menu_dog: "Mon chiot en balade",
+    menu_cat: "Mon chaton en balade",
+    matheo_ask_dog_name: "Surprise ! Un petit chiot, rien que pour toi !
+Il lui faut un nom : clique dans la case et écris-le.",
+    matheo_ask_cat_name: "Surprise ! Un petit chaton, rien que pour toi !
+Il lui faut un nom : clique dans la case et écris-le.",
+    pet_name_hint: "Son nom",
+    pet_name_ok: "C’est son nom !",
+    matheo_pet_named: &[
+        "{pet} ! Quel joli nom. Bienvenue chez nous, {pet} ! Il va se balader en bas de ton écran ; un clic sur lui, il adore les câlins.",
+        "{pet}, c’est parfait. Il va se promener en bas de ton écran. Clique sur lui pour le câliner !",
+        "Va pour {pet} ! Regarde, il a l’air d’adorer son nom. Un clic sur lui, et c’est câlin.",
+    ],
+    menu_pet_out: "{pet} en balade",
+    menu_pet_rename: "Renommer {pet}…",
+    menu_dog_name: "Nommer mon chiot…",
+    menu_cat_name: "Nommer mon chaton…",
 };
 
 pub static EN: Strings = Strings {
@@ -663,7 +725,7 @@ Click in the box and type your name:",
         "Ta-da! A brand new version of me. And I have surprises for you.",
     ],
     matheo_news: &[
-        "Hi, it’s me! I learned lots of new things to say, and Christmas is coming… I have a little surprise for the holidays!",
+        "Hi, it’s me! I now do the exercises with you, slip away during your calls and leave you be when you arrive. And on December 18, keep an eye out: I have a gift for you!",
     ],
     matheo_glasses_few: &[
         "Today’s little review, {name}: {glasses}. Shall we have one more tomorrow?",
@@ -774,4 +836,44 @@ Click in the box and type your name:",
         "Psst… my soil is as dry as a desert. And how’s your glass doing?",
         "A little water, please? Let’s share: a glass for you, the can for me.",
     ],
+    matheo_ask_pet: &[
+        "Tell me, {name}… are you more of a dog person or a cat person?",
+        "Very serious question, {name}: dogs or cats?",
+    ],
+    pet_dog: "🐶 Dog",
+    pet_cat: "🐱 Cat",
+    matheo_gift: &[
+        "Merry Christmas, {name}! To celebrate together, I have a gift for you. Click on the parcel!",
+        "It’s Christmas at the office! Look beside me, {name}: a parcel, just for you. Open it!",
+    ],
+    matheo_gift_waits: &[
+        "Psst, {name}… your gift is still waiting beside me. A click on it?",
+        "There’s a parcel beside me that really wants to be opened…",
+        "Won’t you open your gift? I can’t wait for you to see what’s inside!",
+    ],
+    matheo_dog: &[
+        "Surprise! A little dog, just for you. He’ll stroll along the bottom of your screen. Click on him: he loves a pat!",
+        "Woof! It’s a little puppy! He’ll wander along the bottom of your screen. Click on him to pat him, {name}!",
+    ],
+    matheo_cat: &[
+        "Surprise! A little kitten, just for you. She’ll stroll along the bottom of your screen. Click on her: she loves a cuddle!",
+        "Meow! It’s a kitten! She’ll wander along the bottom of your screen. Click on her for a cuddle, {name}!",
+    ],
+    menu_dog: "My puppy out and about",
+    menu_cat: "My kitten out and about",
+    matheo_ask_dog_name: "Surprise! A little puppy, just for you!
+It needs a name: click in the box and type it.",
+    matheo_ask_cat_name: "Surprise! A little kitten, just for you!
+It needs a name: click in the box and type it.",
+    pet_name_hint: "Its name",
+    pet_name_ok: "That’s it!",
+    matheo_pet_named: &[
+        "{pet}! What a lovely name. Welcome home, {pet}! It’ll stroll along the bottom of your screen; click on it, it loves a cuddle.",
+        "{pet}, that’s perfect. It’ll wander along the bottom of your screen. Click on it for a cuddle!",
+        "{pet} it is! Look, it seems to love its name. One click on it, and it’s cuddle time.",
+    ],
+    menu_pet_out: "{pet} out and about",
+    menu_pet_rename: "Rename {pet}…",
+    menu_dog_name: "Name my puppy…",
+    menu_cat_name: "Name my kitten…",
 };

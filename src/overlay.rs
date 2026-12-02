@@ -13,6 +13,9 @@ use egui::{Color32, FontId, Pos2, Rect, Stroke, Ui, Vec2};
 
 use crate::settings::{Settings, Skin};
 
+mod pet;
+use pet::{GIFT_AGAIN, GIFT_WAITS, OPEN_END, OPEN_OUT, Pet, gift_at, gift_forced, gift_rect, gift_season, paint_gift, paint_pet_bubble, paint_pet_gallery};
+
 /// The pointer as last read: where (in points, the screens' space), the main button down, the
 /// right one.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -65,6 +68,8 @@ struct Overlay {
     mood: Option<[Rect; 3]>,
     /// What the journal last said of the windows (said again when it changes).
     logged: String,
+    /// His bubble last told in the journal.
+    said_logged: Option<Said>,
     /// Windows: frames left to clear what stays behind the drawing (see `glass`), after a change
     /// that may have made it white.
     glass: u8,
@@ -81,6 +86,12 @@ struct Overlay {
     /// since when.
     entered: bool,
     pop: Option<Instant>,
+    /// His Christmas gift (see `pet.rs`): since when the parcel stands beside him, opening (since
+    /// when, where), the pet out of it, and the buttons of « dog or cat? ».
+    gift_shown: Instant,
+    opening: Option<(Instant, Pos2)>,
+    pet: Option<Pet>,
+    pet_rects: Option<[Rect; 3]>,
     /// Debug builds: the tour of everything he does (see `TOUR`): its step (none: about to start)
     /// and since when.
     tour: Option<(Option<usize>, Instant)>,
@@ -966,6 +977,9 @@ enum Choice {
     /// The page of the plants he can be, and one of them.
     Skins,
     Skin(Skin),
+    /// The pet of his gift out and about, or put away; its name.
+    Pet,
+    PetName,
 }
 
 /// Debug builds, for the smoke test (scripts/smoke/): the pointer read from the file
@@ -1031,12 +1045,23 @@ fn menu_rows(settings: &Settings, quiet: bool, page: Page) -> Vec<(String, Optio
         (t.menu_version.replace("{v}", crate::update::VERSION), None, Choice::Version),
         (t.menu_skin.to_owned(), None, Choice::Skins),
         (t.menu_name.to_owned(), None, Choice::Name),
+    ];
+    if settings.gift.opened {
+        let cat = settings.gift.wish == Some(crate::settings::Pet::Cat);
+        let (out, name) = match settings.gift.named() {
+            Some(pet) => (t.menu_pet_out.replace("{pet}", pet), t.menu_pet_rename.replace("{pet}", pet)),
+            None => ((if cat { t.menu_cat } else { t.menu_dog }).to_owned(), (if cat { t.menu_cat_name } else { t.menu_dog_name }).to_owned()),
+        };
+        rows.push((out, Some(settings.gift.out), Choice::Pet));
+        rows.push((name, None, Choice::PetName));
+    }
+    rows.extend([
         (t.menu_tips_on.to_owned(), Some(settings.tips), Choice::Tips),
         (t.menu_hours.to_owned(), None, Choice::Hours),
         ((if quiet { t.menu_speak } else { t.menu_quiet }).to_owned(), None, Choice::Quiet),
         (t.menu_autostart.to_owned(), Some(settings.autostart), Choice::Autostart),
         (t.menu_lang.to_owned(), None, Choice::Lang),
-    ];
+    ]);
     if !crate::access::allowed() {
         rows.push((t.menu_dock.to_owned(), None, Choice::Dock));
     }
@@ -1101,6 +1126,8 @@ enum Demo {
     Moves,
     /// Popping out of the bottom of the screen, as he may arrive at the start.
     Pop,
+    /// His Christmas gift, the parcel beside him (the pet put away), with a puppy or a kitten in it.
+    Gift(crate::settings::Pet),
     Say(Own),
     /// Everything, one after another (see `TOUR`).
     Tour,
@@ -1178,7 +1205,7 @@ fn tour_from(lang: crate::i18n::Lang) -> Option<usize> {
     tour_steps(lang).iter().position(|(label, _)| label.to_lowercase().contains(&word)).and_then(|k| k.checked_sub(1))
 }
 
-const DEMOS: [(&str, Demo); 27] = [
+const DEMOS: [(&str, Demo); 30] = [
     ("Tout voir, l’un après l’autre", Demo::Tour),
     ("Parachute", Demo::Chute),
     ("Arrivée par le bas", Demo::Pop),
@@ -1206,6 +1233,9 @@ const DEMOS: [(&str, Demo); 27] = [
     ("Ça va aujourd’hui ? (les pouces)", Demo::Say(Own::Mood)),
     ("Réponse au pouce levé", Demo::Say(Own::MoodUp)),
     ("Réponse au pouce baissé", Demo::Say(Own::MoodDown)),
+    ("Noël : chien ou chat ?", Demo::Say(Own::AskPet)),
+    ("Noël : le cadeau (un chiot)", Demo::Gift(crate::settings::Pet::Dog)),
+    ("Noël : le cadeau (un chaton)", Demo::Gift(crate::settings::Pet::Cat)),
 ];
 
 /// Debug builds: the tour's step named at the top of his screen.
@@ -1385,7 +1415,7 @@ pub(crate) fn run(mut settings: Settings) {
                 Some(k) => (Some(k), Instant::now() + Duration::from_secs(3) - TOUR_BEFORE),
                 None => (None, Instant::now()),
             });
-            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, logged: String::new(), glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, tour }))
+            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, logged: String::new(), said_logged: None, glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, gift_shown: Instant::now(), opening: None, pet: None, pet_rects: None, tour }))
         }),
     );
     match result {
@@ -1423,6 +1453,12 @@ impl Overlay {
                 m.tip = Some((Said::Tip(2 * k + 1), now));
             }
             Demo::Pop => self.pop = Some(now),
+            Demo::Gift(kind) => {
+                self.settings.gift = crate::settings::Gift { wish: Some(kind), opened: false, out: false, name: None };
+                self.settings.save();
+                (self.pet, self.opening, self.gift_shown) = (None, None, now);
+                m.tip = Some((Said::Own(Own::Gift), now));
+            }
             Demo::Say(own) => m.tip = Some((Said::Own(own), now)),
             Demo::Tour => self.tour = Some((None, now - Duration::from_secs(10))),
         }
@@ -1472,14 +1508,27 @@ impl Overlay {
     /// Asks your name: his bubble with the field to type it in.
     fn ask_name(&mut self) {
         self.matheo.tip = Some((Said::Own(Own::AskName), Instant::now()));
-        self.naming = Some(Naming { typed: self.settings.name.clone().unwrap_or_default(), keys: None, rects: None });
+        self.naming = Some(Naming { pet: false, typed: self.settings.name.clone().unwrap_or_default(), keys: None, rects: None });
+    }
+
+    /// The pet's name asked, in his bubble (its name so far in the field).
+    fn ask_pet_name(&mut self) {
+        let Some(kind) = self.settings.gift.wish else { return };
+        self.matheo.tip = Some((Said::Own(Own::AskPetName(kind)), Instant::now()));
+        self.naming = Some(Naming { pet: true, typed: self.settings.gift.named().unwrap_or_default().to_owned(), keys: None, rects: None });
     }
 
     /// Your name typed (kept, he's glad), or skipped (kept empty: not asked again, his menu asks).
     fn named(&mut self, name: Option<String>) {
         let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-        self.matheo.tip = name.is_some().then(|| (Said::Own(Own::Named), Instant::now()));
-        self.settings.name = Some(name.unwrap_or_default());
+        if self.naming.as_ref().is_some_and(|n| n.pet) {
+            // The pet's: he's glad, saying it.
+            self.matheo.tip = name.is_some().then(|| (Said::Own(Own::PetNamed), Instant::now()));
+            self.settings.gift.name = Some(name.unwrap_or_default());
+        } else {
+            self.matheo.tip = name.is_some().then(|| (Said::Own(Own::Named), Instant::now()));
+            self.settings.name = Some(name.unwrap_or_default());
+        }
         self.settings.save();
         if self.naming.take().is_some_and(|n| n.keys.is_some()) {
             release_keys();
@@ -1583,6 +1632,13 @@ impl Overlay {
                     self.matheo.tip = None;
                 }
                 self.settings.skin = skin;
+            }
+            Choice::PetName => self.ask_pet_name(),
+            Choice::Pet => {
+                self.settings.gift.out = !self.settings.gift.out;
+                if !self.settings.gift.out {
+                    self.pet = None;
+                }
             }
             Choice::Quit => {
                 if let Some(at) = self.matheo.at {
@@ -1702,16 +1758,21 @@ impl eframe::App for Overlay {
         }
         // Asking your name: his bubble stays while it does; a click on « That's me! » keeps it, on
         // « Skip » leaves it, elsewhere on the bubble takes the keys to type it.
-        let asking = matches!(self.matheo.tip, Some((Said::Own(Own::AskName), _)));
+        let asking = matches!(self.matheo.tip, Some((Said::Own(Own::AskName | Own::AskPetName(_)), _)));
         if asking && self.naming.is_none() {
-            self.naming = Some(Naming { typed: String::new(), keys: None, rects: None });
+            let pet = matches!(self.matheo.tip, Some((Said::Own(Own::AskPetName(_)), _)));
+            self.naming = Some(Naming { pet, typed: String::new(), keys: None, rects: None });
         }
         if !asking && self.naming.take().is_some_and(|n| n.keys.is_some()) {
             release_keys();
         }
         let mut on_name = false;
         if let (Some(naming), Some(p)) = (&mut self.naming, mouse.at) {
-            self.matheo.tip = Some((Said::Own(Own::AskName), Instant::now()));
+            let own = match (naming.pet, self.settings.gift.wish) {
+                (true, Some(kind)) => Own::AskPetName(kind),
+                _ => Own::AskName,
+            };
+            self.matheo.tip = Some((Said::Own(own), Instant::now()));
             if let Some([bubble, _, ok, skip]) = naming.rects
                 && bubble.contains(p)
             {
@@ -1736,6 +1797,21 @@ impl eframe::App for Overlay {
             on_name = true;
             self.mood = None;
             self.matheo.tip = Some((Said::Own(if up.contains(p) { Own::MoodUp } else { Own::MoodDown }), Instant::now()));
+        }
+        // Dog or cat: a button answers (elsewhere on the bubble closes it, unanswered); the parcel then
+        // stands beside him.
+        if !matches!(self.matheo.tip, Some((Said::Own(Own::AskPet), _))) {
+            self.pet_rects = None;
+        }
+        if let (true, Some([_, dog, cat]), Some(p)) = (pressed, self.pet_rects, mouse.at)
+            && (dog.contains(p) || cat.contains(p))
+        {
+            on_name = true;
+            self.pet_rects = None;
+            self.settings.gift.wish = Some(if dog.contains(p) { crate::settings::Pet::Dog } else { crate::settings::Pet::Cat });
+            self.settings.save();
+            self.gift_shown = Instant::now();
+            self.matheo.tip = Some((Said::Own(Own::Gift), Instant::now()));
         }
         if pressed
             && matches!(self.matheo.tip, Some((Said::Update, _)))
@@ -1776,6 +1852,26 @@ impl eframe::App for Overlay {
                 }
             }
         }
+        // His gift: the parcel beside him while shut (a click opens it), the pet out of it (a click
+        // pats it).
+        let waiting = self.settings.gift.wish.is_some() && !self.settings.gift.opened && gift_season(clock_now());
+        let parcel = self.matheo.at.filter(|_| waiting && self.matheo.grab.is_none() && !self.antics.air).map(|f| gift_at(f, &works));
+        // The parcel opening: still there under the pointer, its clicks taken (not through to the window below).
+        let on_gift = parcel.or(self.opening.map(|(_, g)| g)).zip(mouse.at).is_some_and(|(g, p)| gift_rect(g).contains(p));
+        let on_pet = self.pet.as_ref().zip(mouse.at).is_some_and(|(pet, p)| pet.rect().contains(p));
+        if click && on_gift && let Some(g) = parcel {
+            click = false;
+            self.opening = Some((Instant::now(), g));
+            self.settings.gift.opened = true;
+            self.settings.gift.out = true;
+            self.settings.save();
+            if matches!(self.matheo.tip, Some((Said::Own(Own::Gift | Own::GiftWaits), _))) {
+                self.matheo.tip = None;
+            }
+        } else if click && on_pet && let Some(pet) = &mut self.pet {
+            click = false;
+            pet.pat();
+        }
         let mut open_menu = None;
         let catching;
         // Mathéo: grabbed with the mouse (the window takes the click over him only), dragged, dropped:
@@ -1788,7 +1884,7 @@ impl eframe::App for Overlay {
             let on_bubble = plant.tip.is_some() && mouse.at.zip(plant.bubble).is_some_and(|(p, r)| r.contains(p));
             let side = can_side(at, &works);
             let on_can = plant.can.is_some_and(|(_, pour)| pour.is_none()) && plant.grab.is_none() && mouse.at.is_some_and(|p| can_rect(at, side).contains(p));
-            let over = mouse.at.is_some_and(|p| body.contains(p)) || on_bubble || on_can;
+            let over = mouse.at.is_some_and(|p| body.contains(p)) || on_bubble || on_can || on_gift || on_pet;
             if right_click && (mouse.at.is_some_and(|p| body.contains(p)) || on_bubble) {
                 open_menu = mouse.at;
             }
@@ -1999,13 +2095,57 @@ impl eframe::App for Overlay {
                 plant_busy = true;
             }
         }
+        // The parcel opening: the pet jumps out, he says what it is and, nameless, asks its name in the
+        // same bubble, glad; then the parcel is gone.
+        if let Some((since, g)) = self.opening {
+            plant_busy = true;
+            let t = since.elapsed().as_secs_f32();
+            if t >= OPEN_OUT
+                && self.pet.is_none()
+                && let Some(kind) = self.settings.gift.wish
+            {
+                let face = if self.matheo.at.is_some_and(|m| m.x > g.x) { -1.0 } else { 1.0 };
+                self.pet = Some(Pet::out(kind, g, face));
+                self.matheo.glad = Some(Instant::now() + Duration::from_secs(3));
+                let said = if self.settings.gift.name.is_none() {
+                    self.care.pet_asked = true;
+                    Own::AskPetName(kind)
+                } else {
+                    Own::Opened(kind)
+                };
+                self.matheo.tip = Some((Said::Own(said), Instant::now()));
+            }
+            if t >= OPEN_END {
+                self.opening = None;
+            }
+        } else if parcel.is_some() {
+            // Hopping in, then wiggling now and then.
+            let t = self.gift_shown.elapsed().as_secs_f32();
+            if t < 0.6 || t % 3.2 < 0.7 {
+                plant_busy = true;
+            }
+        }
+        // The pet out (at the start, beside him), unless put away.
+        if self.settings.gift.opened
+            && self.settings.gift.out
+            && self.opening.is_none()
+            && self.pet.is_none()
+            && let (Some(kind), Some(foot)) = (self.settings.gift.wish, self.matheo.at)
+        {
+            let g = gift_at(foot, &works);
+            self.pet = Some(Pet::new(kind, Pos2::new(g.x, foot.y), if g.x < foot.x { 1.0 } else { -1.0 }));
+        }
+        let mut pet_wait = 1.0;
+        if let Some(pet) = &mut self.pet {
+            pet_wait = pet.step(dt, &|p| matheo_floor(p, &grounds, dock), self.matheo.at);
+        }
         if self.matheo.tired.1.is_none_or(|t| t.elapsed() >= Duration::from_secs(60)) {
             self.matheo.tired = (late(), Some(Instant::now()));
             self.matheo.friday = friday();
             self.season = Season::now();
         }
         if !self.call {
-            self.care.step(&mut self.matheo, self.settings.tips, self.settings.hours, self.settings.name.is_some(), mouse.at, self.season);
+            self.care.step(&mut self.matheo, self.settings.tips, self.settings.hours, self.settings.name.is_some(), mouse.at, self.season, &self.settings.gift, self.pet.is_some() && self.opening.is_none());
         }
         // His eyes following the pointer near him (back ahead when it goes away), smoothly.
         let to = self.matheo.at.zip(mouse.at).map_or(Vec2::ZERO, |(at, p)| {
@@ -2056,6 +2196,12 @@ impl eframe::App for Overlay {
         } else {
             self.can_away = false;
         }
+        // The journal: each bubble he shows (what it is, not its words).
+        let said = self.matheo.tip.map(|(said, _)| said);
+        if said != self.said_logged {
+            self.said_logged = said;
+            crate::log::line(&format!("bulle : {}", said.map_or("aucune".to_owned(), |s| format!("{s:?}"))));
+        }
         let tour = self.tour_tick();
         let m = &self.matheo;
         // His eyes on the pointer near him, unless a gesture of his looks elsewhere.
@@ -2100,11 +2246,17 @@ impl eframe::App for Overlay {
         let plant = plant.map(|(at, look)| (at, Look { feast: season, ..look }));
         let antics = &self.antics;
         let mut keys = Vec::new();
-        let naming = self.naming.as_ref().map(|n| Naming { typed: n.typed.clone(), keys: n.keys, rects: None });
+        let naming = self.naming.as_ref().map(|n| Naming { pet: n.pet, typed: n.typed.clone(), keys: n.keys, rects: None });
         let t = self.settings.lang.strings();
         // His words: one of a few at each bubble, with your name now and then.
         let v = self.care.variant(m.tip);
         let asking_mood = matches!(m.tip, Some((Said::Own(Own::Mood), _)));
+        let asking_pet = matches!(m.tip, Some((Said::Own(Own::AskPet), _)));
+        // The parcel: shut beside him, or opening where it stood.
+        let gift_view = match self.opening {
+            Some((since, g)) => Some((g, 0.0, Some(since.elapsed().as_secs_f32()))),
+            None => m.at.filter(|_| waiting && m.grab.is_none() && !self.antics.air).map(|f| (gift_at(f, &works), self.gift_shown.elapsed().as_secs_f32(), None)),
+        };
         let tip = m.tip.map(|(said, since)| {
             let text = match said {
                 Said::Own(Own::Breathe) => breathe_text(since.elapsed().as_secs_f32(), t, v),
@@ -2116,16 +2268,26 @@ impl eframe::App for Overlay {
                 Said::Thirsty => pick(t.more_thirsty, v).to_owned(),
                 _ => said.text(self.settings.lang).to_owned(),
             };
+            let text = text.replace("{pet}", self.settings.gift.named().unwrap_or_default());
             // In the feminine in Paloma's skin.
             self.settings.skin.says(&personal(said, &text, self.settings.name.as_deref(), t))
         });
 
         let mut busy = plant_busy;
         let mut next: f32 = 1.0;
+        if pet_wait <= 0.0 {
+            busy = true;
+        } else {
+            next = next.min(pet_wait);
+        }
+        let pet = self.pet.as_ref();
+        // Its name over it, the pointer on it.
+        let pet_tag = self.settings.gift.named().filter(|_| pet.zip(mouse.at).is_some_and(|(pet, p)| pet.rect().contains(p)));
         let home = screens.iter().position(|(s, _)| (s.min - self.screen.min).length() < 1.0).unwrap_or(0);
         let on = |p: Pos2| screens.iter().position(|(s, _)| s.contains(p));
         // Mathéo on the screen he's on, his menu on its own, the pointer on its own.
         let plant_on = plant.map(|(at, _)| on(at - Vec2::new(0.0, 1.0)).unwrap_or(home));
+        let pet_on = pet.map(|p| on(p.at - Vec2::new(0.0, 1.0)).unwrap_or(home));
         let menu = self.menu.map(|at| menu_rect(at, rows.len(), screen_of(at)));
         let menu_on = menu.and_then(|m| on(m.center()));
         let pointer_on = mouse.at.and_then(on);
@@ -2177,7 +2339,7 @@ impl eframe::App for Overlay {
             if keys_here {
                 take_keys(&title);
             }
-            let (bubble, name_rects, typed_keys, mood_rects) = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("matheo-screen", i)), builder, |ctx, _| {
+            let (bubble, name_rects, typed_keys, mood_rects, pet_rects) = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("matheo-screen", i)), builder, |ctx, _| {
                 if keys_here {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
@@ -2191,7 +2353,12 @@ impl eframe::App for Overlay {
                 let mut bubble = None;
                 let mut name_rects = None;
                 let mut mood_rects = None;
+                let mut pet_rects = None;
                 let mut typed_keys = Vec::new();
+                // His gift's pet, behind him.
+                if let (Some(pet), true) = (pet, pet_on == Some(i)) {
+                    pet.paint(&painter, origin.to_vec2(), now, pet_tag);
+                }
                 if let (Some((at, look)), true) = (plant, his) {
                     // Popping out of the bottom of the screen: drawn lower (where he is stays).
                     let at = at + Vec2::new(0.0, rise);
@@ -2204,16 +2371,24 @@ impl eframe::App for Overlay {
                         paint_season(&painter, at - origin.to_vec2(), MATHEO_H, now, look, season);
                     }
                     paint_antics_front(&painter, antics, MATHEO_H, origin.to_vec2());
+                    if let Some((g, shown, open)) = gift_view {
+                        paint_gift(&painter, g - origin.to_vec2(), shown, open);
+                    }
                     if let Some(can) = can {
                         paint_can(&painter, can, origin.to_vec2());
                     }
                     if let (Some(n), Some(text)) = (naming.as_ref(), tip.as_deref()) {
-                        let rects = paint_name_bubble(&painter, at - origin.to_vec2(), text, &n.typed, n.keys.is_some(), now, t, screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
+                        let labels = if n.pet { (t.pet_name_hint, t.pet_name_ok, t.name_later) } else { (t.name_hint, t.name_ok, t.name_later) };
+                        let rects = paint_name_bubble(&painter, at - origin.to_vec2(), text, &n.typed, n.keys.is_some(), now, labels, screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
                         bubble = Some(rects[0]);
                         name_rects = Some(rects);
                         if n.keys.is_some() {
                             typed_keys = ctx.input(|i| i.events.clone());
                         }
+                    } else if let (true, Some(text)) = (asking_pet, tip.as_deref()) {
+                        let rects = paint_pet_bubble(&painter, at - origin.to_vec2(), text, mouse.at.map(|p| p - origin.to_vec2()), screen.translate(-origin.to_vec2()), t).map(|r| r.translate(origin.to_vec2()));
+                        bubble = Some(rects[0]);
+                        pet_rects = Some(rects);
                     } else if let (true, Some(text)) = (asking_mood, tip.as_deref()) {
                         let rects = paint_mood_bubble(&painter, at - origin.to_vec2(), text, mouse.at.map(|p| p - origin.to_vec2()), screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
                         bubble = Some(rects[0]);
@@ -2234,11 +2409,15 @@ impl eframe::App for Overlay {
                     paint_season_gallery(&painter, screen.translate(-origin.to_vec2()), now);
                     paint_skin_gallery(&painter, screen.translate(-origin.to_vec2()), now);
                     paint_antics_gallery(&painter, screen.translate(-origin.to_vec2()), now);
+                    paint_pet_gallery(&painter, screen.translate(-origin.to_vec2()), now);
                 }
-                (bubble, name_rects, typed_keys, mood_rects)
+                (bubble, name_rects, typed_keys, mood_rects, pet_rects)
             });
             if his && mood_rects.is_some() {
                 self.mood = mood_rects;
+            }
+            if his && pet_rects.is_some() {
+                self.pet_rects = pet_rects;
             }
             if bubble.is_some() {
                 self.matheo.bubble = bubble;
@@ -2286,6 +2465,12 @@ impl eframe::App for Overlay {
             if self.matheo.can.is_some() {
                 r = r.union(can_rect(at, can_side(at, &works)));
             }
+            if waiting {
+                r = r.union(gift_rect(gift_at(at, &works)));
+            }
+            if let Some(pet) = &self.pet {
+                r = r.union(pet.rect().expand(16.0));
+            }
             r.expand(32.0).union(Rect::from_center_size(at - Vec2::new(0.0, MATHEO_H * 0.25), Vec2::splat(GAZE_FROM * 2.0)))
         });
         if let Ok(mut hot) = self.hot.lock() {
@@ -2307,6 +2492,8 @@ impl eframe::App for Overlay {
 /// Your name being typed in his bubble: what so far, the keys taken (frames since, to take them a
 /// few times), his bubble's parts as last drawn (the bubble, the field, « That's me! », « Skip »).
 struct Naming {
+    /// The pet's name (else yours).
+    pet: bool,
     typed: String,
     keys: Option<u32>,
     rects: Option<[Rect; 4]>,
@@ -2373,6 +2560,15 @@ enum Own {
     /// His season's outfit on: a word of the feast (on the day itself, for Christmas), now and then
     /// (see `feast_due`).
     Feast(Season, bool),
+    /// His Christmas gift (see `pet.rs`): dog or cat? (two buttons in his bubble), the parcel there,
+    /// still shut (said again now and then), opened (a puppy, a kitten).
+    AskPet,
+    Gift,
+    GiftWaits,
+    Opened(crate::settings::Pet),
+    /// The pet's name asked (as yours is), and his joy at it (`{pet}` in his words).
+    AskPetName(crate::settings::Pet),
+    PetNamed,
 }
 
 impl Own {
@@ -2404,6 +2600,14 @@ impl Own {
             Own::Feast(Season::Valentine, _) => t.matheo_valentine,
             Own::Feast(Season::Easter, _) => t.matheo_easter,
             Own::Feast(Season::Halloween, _) => t.matheo_halloween,
+            Own::AskPet => t.matheo_ask_pet,
+            Own::Gift => t.matheo_gift,
+            Own::GiftWaits => t.matheo_gift_waits,
+            Own::Opened(crate::settings::Pet::Dog) => t.matheo_dog,
+            Own::Opened(crate::settings::Pet::Cat) => t.matheo_cat,
+            Own::AskPetName(crate::settings::Pet::Dog) => std::slice::from_ref(&t.matheo_ask_dog_name),
+            Own::AskPetName(crate::settings::Pet::Cat) => std::slice::from_ref(&t.matheo_ask_cat_name),
+            Own::PetNamed => t.matheo_pet_named,
         }
     }
 
@@ -2417,10 +2621,14 @@ impl Own {
             Own::Back | Own::Named => Duration::from_secs(6),
             Own::Again => Duration::from_secs(8),
             Own::News => Duration::from_secs(15),
-            Own::AskName => Duration::from_secs(60),
+            Own::AskName | Own::AskPetName(_) => Duration::from_secs(60),
+            Own::PetNamed => Duration::from_secs(10),
             Own::Breathe => BREATHE_LASTS,
             Own::Mood => Duration::from_secs(90),
             Own::MoodUp | Own::MoodDown => Duration::from_secs(12),
+            Own::AskPet => Duration::from_secs(90),
+            Own::Gift => Duration::from_secs(40),
+            Own::Opened(_) => Duration::from_secs(11),
             _ => TIP_SHOWN,
         }
     }
@@ -2508,12 +2716,16 @@ struct Care {
     seed: u64,
     /// A new version: what's new in it, said once a little after the start.
     news: bool,
+    /// His Christmas gift: when he last asked dog or cat, or said the parcel waits; whether he asked
+    /// the pet's name since his start.
+    gift_said: Option<Instant>,
+    pet_asked: bool,
 }
 
 impl Care {
     fn new(first: bool, news: bool) -> Self {
         let care = if care_forced() { Duration::from_secs(5) } else { CARE_FIRST };
-        Self { said: (None, Vec::new()), next: Instant::now() + care, turn: 0, bubble: Instant::now() - CARE_GAP, seen: (None, std::time::SystemTime::now()), start: Instant::now(), settle: Instant::now() + SETTLE, from: started(), asked: false, first, variant: (None, 0), seed: 0, news }
+        Self { said: (None, Vec::new()), next: Instant::now() + care, turn: 0, bubble: Instant::now() - CARE_GAP, seen: (None, std::time::SystemTime::now()), start: Instant::now(), settle: Instant::now() + SETTLE, from: started(), asked: false, first, variant: (None, 0), seed: 0, news, gift_said: None, pet_asked: false }
     }
 
     /// Nothing of his own for `quiet` from now on (back from a call).
@@ -2546,7 +2758,8 @@ impl Care {
     /// Each frame, after his own advice: says what is due, if his advice is on, he isn't quiet, nor
     /// held, someone is at the screen and no other bubble shows (his advice can give way to his
     /// hours).
-    fn step(&mut self, plant: &mut Plant, tips: bool, hours: crate::settings::Hours, named: bool, mouse: Option<Pos2>, season: Option<Season>) {
+    #[allow(clippy::too_many_arguments)]
+    fn step(&mut self, plant: &mut Plant, tips: bool, hours: crate::settings::Hours, named: bool, mouse: Option<Pos2>, season: Option<Season>, gift: &crate::settings::Gift, pet_out: bool) {
         let moment = Instant::now();
         let wall = std::time::SystemTime::now();
         let mut back = false;
@@ -2575,6 +2788,30 @@ impl Care {
             self.asked = true;
             plant.tip = Some((Said::Own(Own::AskName), moment));
             return;
+        }
+        // The pet out (out of its parcel, landed), nameless (never asked, nor skipped): its name asked
+        // once a start, after his words on it.
+        if pet_out && gift.name.is_none() && !self.pet_asked && plant.tip.is_none() && plant.grab.is_none()
+            && let Some(kind) = gift.wish
+        {
+            self.pet_asked = true;
+            plant.tip = Some((Said::Own(Own::AskPetName(kind)), moment));
+            return;
+        }
+        // His Christmas gift (his advice on or not): dog or cat? on its days, asked again a while
+        // after unanswered; then, the parcel still shut, he says it waits, now and then. Standing
+        // still on the floor (not up in the air at his entrance).
+        let still = plant.vx == 0.0 && plant.vy == 0.0 && plant.tilt == 0.0;
+        let at_ease = still && plant.tip.is_none() && plant.grab.is_none() && plant.quiet.is_none_or(|until| unix_now() >= until) && plant.moved.1.elapsed() < TIP_AWAY && (self.bubble.elapsed() >= QUIET_GAP || care_forced() || gift_forced());
+        let settled = Instant::now() >= self.settle || care_forced() || gift_forced();
+        if at_ease && settled && !gift.opened {
+            let ask = gift.wish.is_none() && gift_season(clock_now()) && self.gift_said.is_none_or(|t| t.elapsed() >= GIFT_AGAIN);
+            let remind = gift.wish.is_some() && gift_season(clock_now()) && self.gift_said.is_none_or(|t| t.elapsed() >= GIFT_WAITS);
+            if ask || remind {
+                self.gift_said = Some(moment);
+                plant.tip = Some((Said::Own(if ask { Own::AskPet } else { Own::GiftWaits }), moment));
+                return;
+            }
         }
         if Instant::now() < self.settle && !care_forced() {
             return;
@@ -2922,12 +3159,12 @@ mod care_tests {
         assert_eq!(personal(Said::Tip(4), "Bois.", Some("Julie"), t), "Bois.");
         for lang in crate::i18n::Lang::ALL {
             let t = lang.strings();
-            let all = [Own::Clock(0), Own::Clock(1), Own::Clock(3), Own::Monday, Own::Lamp, Own::Weekend, Own::Eyes, Own::Posture, Own::Breathe, Own::Hot, Own::Back, Own::AskName, Own::Again, Own::News, Own::Mood, Own::MoodUp, Own::MoodDown, Own::Feast(Season::Christmas, false), Own::Feast(Season::Christmas, true), Own::Feast(Season::NewYear, false), Own::Feast(Season::Valentine, false), Own::Feast(Season::Easter, false), Own::Feast(Season::Halloween, false)];
+            let all = [Own::Clock(0), Own::Clock(1), Own::Clock(3), Own::Monday, Own::Lamp, Own::Weekend, Own::Eyes, Own::Posture, Own::Breathe, Own::Hot, Own::Back, Own::AskName, Own::Again, Own::News, Own::Mood, Own::MoodUp, Own::MoodDown, Own::Feast(Season::Christmas, false), Own::Feast(Season::Christmas, true), Own::Feast(Season::NewYear, false), Own::Feast(Season::Valentine, false), Own::Feast(Season::Easter, false), Own::Feast(Season::Halloween, false), Own::AskPet, Own::Gift, Own::GiftWaits, Own::Opened(crate::settings::Pet::Dog), Own::Opened(crate::settings::Pet::Cat), Own::AskPetName(crate::settings::Pet::Dog), Own::AskPetName(crate::settings::Pet::Cat), Own::PetNamed];
             // (`Named` only with a name.)
             for own in all {
                 assert!(!own.texts(t).is_empty(), "{own:?}");
                 for v in 0..own.texts(t).len() {
-                    let text = personal(Said::Own(own), own.text(t, v), None, t);
+                    let text = personal(Said::Own(own), &own.text(t, v).replace("{pet}", "Neige"), None, t);
                     assert!(!text.contains('{') && !text.contains(" ,") && !text.starts_with(' '), "{own:?} {v}: {text}");
                 }
             }
@@ -2968,7 +3205,7 @@ fn paint_mood_bubble(painter: &egui::Painter, foot: Pos2, question: &str, hover:
 /// type it in, « That's me! » and « Skip » under it; `typing`, the keys his, the cursor blinking.
 /// The bubble, the field, the two buttons.
 #[allow(clippy::too_many_arguments)]
-fn paint_name_bubble(painter: &egui::Painter, foot: Pos2, question: &str, typed: &str, typing: bool, now: f64, t: &crate::i18n::Strings, bounds: Rect) -> [Rect; 4] {
+fn paint_name_bubble(painter: &egui::Painter, foot: Pos2, question: &str, typed: &str, typing: bool, now: f64, (hint, ok, later): (&str, &str, &str), bounds: Rect) -> [Rect; 4] {
     let r = paint_matheo_tip(painter, foot, &format!("{question}\n\n\n\n"), bounds);
     let ink = Color32::from_rgb(46, 64, 36);
     let green = Color32::from_rgb(76, 160, 70);
@@ -2978,7 +3215,7 @@ fn paint_name_bubble(painter: &egui::Painter, foot: Pos2, question: &str, typed:
     let at = field.left_center() + Vec2::new(8.0, 0.0);
     let end = if typed.is_empty() {
         if !typing {
-            painter.text(at, egui::Align2::LEFT_CENTER, t.name_hint, FontId::proportional(14.0), grey);
+            painter.text(at, egui::Align2::LEFT_CENTER, hint, FontId::proportional(14.0), grey);
         }
         at.x
     } else {
@@ -2987,11 +3224,11 @@ fn paint_name_bubble(painter: &egui::Painter, foot: Pos2, question: &str, typed:
     if typing && (now * 2.0) as i64 % 2 == 0 {
         painter.line_segment([Pos2::new(end + 1.0, field.min.y + 5.0), Pos2::new(end + 1.0, field.max.y - 5.0)], Stroke::new(1.3, ink));
     }
-    let ok_text = painter.layout_no_wrap(t.name_ok.to_owned(), FontId::proportional(13.0), Color32::WHITE);
+    let ok_text = painter.layout_no_wrap(ok.to_owned(), FontId::proportional(13.0), Color32::WHITE);
     let ok = Rect::from_min_size(Pos2::new(field.min.x, field.max.y + 6.0), Vec2::new(ok_text.size().x + 22.0, 22.0));
     painter.rect_filled(ok, 11.0, green);
     painter.galley(ok.center() - ok_text.size() / 2.0, ok_text, Color32::WHITE);
-    let skip_text = painter.layout_no_wrap(t.name_later.to_owned(), FontId::proportional(13.0), grey);
+    let skip_text = painter.layout_no_wrap(later.to_owned(), FontId::proportional(13.0), grey);
     let skip = Rect::from_min_size(Pos2::new(field.max.x - skip_text.size().x - 16.0, ok.min.y), Vec2::new(skip_text.size().x + 16.0, 22.0));
     painter.galley(skip.center() - skip_text.size() / 2.0, skip_text, grey);
     [r, field, ok, skip]
