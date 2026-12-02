@@ -10,6 +10,12 @@
 //! empty region), and the surface painted transparent black. Each window is also watched (subclassed):
 //! when Windows resizes, moves or restyles it, or would erase its background, the same is done at
 //! once, before the screen shows it (else a white flash on each change of screen).
+//!
+//! In a frame extended over the window, Windows draws the window's own caption buttons (minimize,
+//! maximize, close): winit gives them to every window, even undecorated. Over a window as big as
+//! the screen and over every other, they showed at the top right of each screen, beside those of
+//! the window below: its buttons seen doubled. So they're taken off (no system menu, no minimize or
+//! maximize box), again each time winit sets the window's style anew.
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BLURBEHIND, DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea};
@@ -17,7 +23,9 @@ use windows_sys::Win32::Graphics::Gdi::{BLACK_BRUSH, CreateRectRgn, DeleteObject
 use windows_sys::Win32::UI::Controls::MARGINS;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindowThreadProcessId, WM_DPICHANGED, WM_ERASEBKGND, WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE, WM_STYLECHANGED, WM_WINDOWPOSCHANGED,
+    EnumWindows, GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowThreadProcessId, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowLongW, SetWindowPos, WM_DPICHANGED, WM_ERASEBKGND, WM_NCDESTROY, WM_SHOWWINDOW, WM_SIZE, WM_STYLECHANGED, WM_WINDOWPOSCHANGED, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
+    WS_SYSMENU,
 };
 use windows_sys::core::BOOL;
 
@@ -79,9 +87,24 @@ unsafe extern "system" fn watch(w: HWND, msg: u32, wparam: WPARAM, lparam: LPARA
     }
 }
 
-/// Window `w`: all glass, its surface's alpha honoured, painted transparent black (on `dc` when
+/// Window `w` without caption buttons (Windows would draw them in its glass frame).
+fn no_buttons(w: HWND) {
+    let buttons = WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    // SAFETY: plain Win32 calls on a window of this process.
+    unsafe {
+        let style = GetWindowLongW(w, GWL_STYLE) as u32;
+        if style & buttons != 0 {
+            // Set only when there: the change comes back here (WM_STYLECHANGED), then left alone.
+            SetWindowLongW(w, GWL_STYLE, (style & !buttons) as i32);
+            SetWindowPos(w, std::ptr::null_mut(), 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Window `w`: no caption buttons, all glass, its surface's alpha honoured, painted transparent black (on `dc` when
 /// Windows hands one, else the window's own).
 fn glass(w: HWND, dc: Option<HDC>) {
+    no_buttons(w);
     // SAFETY: plain Win32 calls on a window of this process and on values owned here.
     unsafe {
         let glass = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };

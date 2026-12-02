@@ -320,8 +320,11 @@ for gone in ['        ("Salut Gérard", Look { wave: 1.0, ..base }, None),\n', '
 plant = plant.replace("pub(super) fn paint_matheo(", "#[allow(dead_code)]\nfn paint_matheo(")
 # His eyes following the pointer near him (`gaze`, set by the window: see overlay_head.rs).
 for a, b in [
-    ("    wilt: f32,\n}\n", "    wilt: f32,\n    /// Where his eyes look, the pointer near him (his units, 1 at most): towards it.\n    gaze: Vec2,\n    /// Which plant he is (see `skins.rs`).\n    skin: Skin,\n    /// Changing plant: how far down in the soil (0 out, 1 gone; below 0, popping out bigger).\n    sink: f32,\n    /// The season's outfit he wears: Paloma and Hélio add a touch of their own (see `skins.rs`).\n    feast: Option<Season>,\n}\n"),
-    ("            flower: self.growth.2 >= DAYS_A_FLOWER,\n", "            flower: self.growth.2 >= DAYS_A_FLOWER,\n            gaze: Vec2::ZERO,\n            skin: Skin::Classic,\n            sink: 0.0,\n            feast: None,\n"),
+    ("    wilt: f32,\n}\n", "    wilt: f32,\n    /// Where his eyes look, the pointer near him (his units, 1 at most): towards it.\n    gaze: Vec2,\n    /// Which plant he is (see `skins.rs`).\n    skin: Skin,\n    /// Changing plant: how far down in the soil (0 out, 1 gone; below 0, popping out bigger).\n    sink: f32,\n    /// The season's outfit he wears: Paloma and Hélio add a touch of their own (see `skins.rs`).\n    feast: Option<Season>,\n    /// His leaves raised (0 to 1), showing a stretch (see `antics.rs`).\n    reach: f32,\n}\n"),
+    ("            flower: self.growth.2 >= DAYS_A_FLOWER,\n", "            flower: self.growth.2 >= DAYS_A_FLOWER,\n            gaze: Vec2::ZERO,\n            skin: Skin::Classic,\n            sink: 0.0,\n            feast: None,\n            reach: 0.0,\n"),
+    # His leaves raised (`reach`), showing a stretch: closer to upright.
+    ("        let mut a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.6 * look.hide) + bend + sway + look.tilt;\n",
+     "        let mut a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.6 * look.hide) * (1.0 - 0.75 * look.reach) + bend + sway + look.tilt;\n"),
     ("        } else {\n            painter.circle_filled(at(x, y), 2.0 * u, ink);\n",
      "        } else {\n            // Following the pointer near him.\n            painter.circle_filled(at(x + look.gaze.x * 1.4, y + look.gaze.y * 1.1), 2.0 * u, ink);\n"),
 ]:

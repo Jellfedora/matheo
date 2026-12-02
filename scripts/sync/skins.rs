@@ -76,8 +76,9 @@ fn paint_cactus(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &dyn 
         .enumerate()
         .map(|(k, &(s, high, len))| {
             let y = h * high;
-            let mut rise = len * (1.0 - 1.7 * droop) + flap * s;
-            let mut out = w + 7.0;
+            // Raised (showing a stretch): up higher, closer to him.
+            let mut rise = len * (1.0 - 1.7 * droop) + flap * s + 10.0 * look.reach;
+            let mut out = w + 7.0 - 3.0 * look.reach;
             if k < 2 && look.wave != 0.0 && s == look.wave.signum() {
                 rise = len + 6.0;
                 out += (t * 12.0).sin() * 3.0;
@@ -167,7 +168,8 @@ fn paint_sunflower(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &d
     for (k, &(along, side)) in leaves.iter().take(2 + look.extra.min(3)).enumerate() {
         let base = main[(along * 12.0).round() as usize];
         let wiggle = (now * speed + k as f64 * 0.9).sin() as f32 * if look.held { 0.3 } else { 0.08 };
-        let mut a = side * (1.0 + droop * 0.7) + wiggle;
+        // Raised (showing a stretch): pointing up.
+        let mut a = side * (1.0 + droop * 0.7) * (1.0 - 0.7 * look.reach) + wiggle;
         if !waved && look.wave != 0.0 && side == look.wave.signum() {
             waved = true;
             a = side * (0.5 + (t * 12.0).sin() * 0.35);
