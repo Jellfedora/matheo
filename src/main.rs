@@ -11,12 +11,13 @@ mod access;
 mod autostart;
 #[cfg(windows)]
 mod glass;
+mod call;
+mod front;
 mod i18n;
 mod log;
 mod overlay;
 #[cfg(windows)]
 mod place;
-mod ronnie;
 mod settings;
 mod update;
 
@@ -51,7 +52,7 @@ pub(crate) fn open(url: &str) {
 fn main() {
     // Linux: X11 (XWayland under Wayland), at scale 1. He works in the screens' pixels (RandR, the
     // pointer); at another scale (125 % on Deepin) his window was smaller than the screen, and he
-    // stood out of it, unseen. As Ronnie starts its own Mathéo.
+    // stood out of it, unseen.
     #[cfg(all(unix, not(target_os = "macos")))]
     // SAFETY: the very start, before any thread.
     unsafe {

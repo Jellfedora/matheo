@@ -42,7 +42,7 @@ jobs:
       - name: Tests
         run: cargo test --locked
 
-      # Ronnie's self-signed certificate (MACOS_SIGN_P12, base64, and its password): the same
+      # His self-signed certificate (MACOS_SIGN_P12, base64, and its password): the same
       # signature from one version to the next keeps the Accessibility permission. Without the
       # secrets, package.sh signs ad hoc.
       - name: macOS signing certificate
@@ -65,7 +65,7 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -k "$pass" "$keychain" >/dev/null
           security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
           rm "$RUNNER_TEMP/sign.p12"
-          echo "SIGN_IDENTITY=Ronnie Code Signing" >>"$GITHUB_ENV"
+          echo "SIGN_IDENTITY=Matheo Code Signing" >>"$GITHUB_ENV"
 
       - name: Package
         run: scripts/package.sh
@@ -99,17 +99,25 @@ jobs:
           ' src/CHANGELOG.md > notes.md
           cat notes.md
 
-      # The archives on floor, each signed with the release key (Ronnie's): its private half stays in
-      # this secret, Mathéo checks the signature with the public half he carries (src/update.rs).
+      # The archives on floor, each signed with the release key: its private half stays in this
+      # secret, Mathéo checks the signature with the public half he carries (src/update.rs). Changing
+      # the key, MATHEO_PREVIOUS_KEY (the one the versions out there carry) signs one more version, the
+      # first to carry the new key; then it goes.
       - name: Publish on floor
         env:
-          RONNIE_UPDATE_KEY: ${{ secrets.RONNIE_UPDATE_KEY }}
+          MATHEO_UPDATE_KEY: ${{ secrets.MATHEO_UPDATE_KEY }}
+          MATHEO_PREVIOUS_KEY: ${{ secrets.MATHEO_PREVIOUS_KEY }}
           FLOOR_TOKEN: ${{ secrets.FLOOR_PUBLISH_TOKEN }}
           FLOOR_URL: https://185.245.143.130/floor
         run: |
           version="${GITHUB_REF_NAME#v}"
           umask 077
-          printf '%s\n' "$RONNIE_UPDATE_KEY" > update-key.pem
+          if [ -n "$MATHEO_PREVIOUS_KEY" ]; then
+            echo "::notice::Signed with the previous key (MATHEO_PREVIOUS_KEY): delete that secret once this version is out"
+            printf '%s\n' "$MATHEO_PREVIOUS_KEY" > update-key.pem
+          else
+            printf '%s\n' "$MATHEO_UPDATE_KEY" > update-key.pem
+          fi
           trap 'rm -f update-key.pem' EXIT
           for f in dist/*; do
             name=$(basename "$f")

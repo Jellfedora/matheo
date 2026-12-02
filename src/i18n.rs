@@ -1,4 +1,4 @@
-//! Mathéo's words, in French and in English (taken from Ronnie's).
+//! Mathéo's words, in French and in English.
 
 use serde::{Deserialize, Serialize};
 
@@ -47,9 +47,6 @@ pub struct Strings {
     pub matheo_bed: &'static [&'static str],
     pub matheo_weekend: &'static [&'static str],
     pub matheo_break: &'static [&'static str],
-    pub matheo_hello: &'static str,
-    pub matheo_hiding: &'static str,
-    pub matheo_gone: &'static str,
     pub menu_tips_on: &'static str,
     pub menu_quiet: &'static str,
     pub menu_speak: &'static str,
@@ -192,9 +189,6 @@ pub static FR: Strings = Strings {
         "Pause obligatoire, ordre de ta plante ! Va marcher un peu, je ne bouge pas d’ici.",
         "Tes épaules ont besoin d’une pause, tes yeux aussi. Cinq minutes, debout !",
     ],
-    matheo_hello: "Salut Gérard !",
-    matheo_hiding: "Chut… Je ne suis pas là.",
-    matheo_gone: "Ils sont partis ?",
     menu_tips_on: "Mes conseils",
     menu_quiet: "Me taire pendant 6 h",
     menu_speak: "Reparler",
@@ -521,9 +515,6 @@ pub static EN: Strings = Strings {
         "Mandatory break, plant’s orders! Go for a little walk, I’m not going anywhere.",
         "Your shoulders need a break, and your eyes too. Five minutes, on your feet!",
     ],
-    matheo_hello: "Hi Gérard!",
-    matheo_hiding: "Shh… I'm not here.",
-    matheo_gone: "Are they gone?",
     menu_tips_on: "My advice",
     menu_quiet: "Keep quiet for 6 hours",
     menu_speak: "Speak again",

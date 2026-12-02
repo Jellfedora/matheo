@@ -4,11 +4,7 @@
 //! another screen when he stands there. The pointer is read about 60 times a second; the window is
 //! only drawn again when something moves.
 //!
-//! The same Mathéo as Ronnie's (src/app/desktop.rs there), on his own: no Gérard, no horde here.
 //! macOS and Windows; Linux through X11 (XWayland under Wayland), with a compositor.
-
-// Taken from Ronnie with all his looks: some (waving at Gérard, hiding from the horde) never show here.
-#![allow(dead_code)]
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -43,6 +39,8 @@ struct Overlay {
     /// The screens another app fills (a film, a full-screen window): nothing shown there; and when
     /// last looked at.
     full: (Vec<Rect>, Option<Instant>),
+    /// On a call (an app taking sound from a microphone, see `call.rs`): away until you hang up.
+    call: bool,
     matheo: Plant,
     /// His menu, opened by a right click on him: where (screen points).
     menu: Option<Pos2>,
@@ -100,9 +98,6 @@ struct Other {
     needed: Instant,
 }
 
-/// How long a window over another screen is kept, hidden, once nothing goes along it.
-const OTHER_KEPT: Duration = Duration::from_secs(30);
-
 /// Mathéo where he stands (his pot's foot, screen points), falling, or held.
 struct Plant {
     at: Option<Pos2>,
@@ -144,12 +139,6 @@ struct Plant {
     /// last asked for one.
     active_since: Instant,
     break_said: Option<Instant>,
-    /// Waving at Gérard (towards his side), and whether this walk of his was greeted.
-    wave: f32,
-    greeted: bool,
-    /// Hiding from the horde (0 to 1), and whether he was.
-    hide: f32,
-    hiding: bool,
     /// How he grew: the day, waterings that day, days well watered (`GOOD_DAY` waterings).
     growth: (String, u32, u32),
     /// When the next one is due, and the number of the next.
@@ -166,7 +155,7 @@ impl Default for Plant {
         // Not the same advice first at each start (water first all the same).
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60) as usize;
         let quiet = matheo_quiet_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok());
-        Self { at: matheo_load(), vy: 0.0, grab: None, pass: true, press: None, vx: 0.0, tilt: 0.0, spin: 0.0, track: Default::default(), flips: Vec::new(), way: 0.0, quiet, dizzy: None, bonk: None, tip: None, can: None, glad: None, thirst: matheo_thirst_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok()).unwrap_or(0), tired: (false, None), friday: false, active_since: Instant::now(), break_said: None, wave: 0.0, greeted: false, hide: 0.0, hiding: false, growth: matheo_growth_load(), next_tip: Instant::now() + TIP_FIRST, told: seed % 60 * 2, moved: (None, Instant::now()), bubble: None }
+        Self { at: matheo_load(), vy: 0.0, grab: None, pass: true, press: None, vx: 0.0, tilt: 0.0, spin: 0.0, track: Default::default(), flips: Vec::new(), way: 0.0, quiet, dizzy: None, bonk: None, tip: None, can: None, glad: None, thirst: matheo_thirst_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok()).unwrap_or(0), tired: (false, None), friday: false, active_since: Instant::now(), break_said: None, growth: matheo_growth_load(), next_tip: Instant::now() + TIP_FIRST, told: seed % 60 * 2, moved: (None, Instant::now()), bubble: None }
     }
 }
 
@@ -232,11 +221,10 @@ impl Plant {
 /// The pointer still that long: a break (two hours of work on end, he insists).
 const BREAK: Duration = Duration::from_secs(5 * 60);
 const LONG_WORK: Duration = Duration::from_secs(2 * 3600);
-/// Waterings in a day for it to count as well watered; such days for a leaf more (up to 3), and
-/// for his flower.
+/// Waterings in a day for it to count as well watered (his flower of the day); such days for a
+/// leaf more (up to 3).
 const GOOD_DAY: u32 = 3;
 const DAYS_A_LEAF: u32 = 5;
-const DAYS_A_FLOWER: u32 = 20;
 
 fn matheo_growth_file() -> Option<std::path::PathBuf> {
     crate::config_dir().map(|d| d.join("matheo-growth.json"))
@@ -328,8 +316,7 @@ impl Plant {
             glad: self.glad.is_some_and(|g| Instant::now() < g) || self.can.and_then(|c| c.1).is_some_and(|p| p.elapsed().as_secs_f32() > POUR_FROM + 0.3),
             tired,
             shades: shades && !tired,
-            wave: self.wave,
-            hide: self.hide,
+            wave: 0.0,
             hop: match self.tip {
                 // Asking for a break: hopping a moment every ten seconds.
                 Some((Said::Break(_), since)) => {
@@ -388,12 +375,6 @@ enum Said {
     Weekend(usize),
     /// Two hours on end without a break: number `k`, he insists (hopping).
     Break(usize),
-    /// Gérard passing by.
-    Hello,
-    /// The 10 o'clock horde running across: hiding.
-    Hiding,
-    /// The horde gone.
-    Gone,
     /// A newer version of him published.
     Update,
     /// Hello, the very first time.
@@ -424,8 +405,6 @@ impl Said {
             Said::Thanks => Duration::from_millis(3500),
             Said::Bed(_) | Said::Thirsty | Said::Weekend(_) => TIP_SHOWN,
             Said::Break(_) => TIP_SHOWN * 2,
-            Said::Hello | Said::Gone => Duration::from_secs(4),
-            Said::Hiding => Duration::from_millis(1500),
             Said::Update | Said::Hi | Said::Dock => Duration::from_secs(30),
             Said::Installing => Duration::from_secs(120),
             Said::Updated => Duration::from_secs(5),
@@ -447,9 +426,6 @@ impl Said {
             Said::Thirsty => t.matheo_thirsty,
             Said::Weekend(k) => t.matheo_weekend.get(k % t.matheo_weekend.len().max(1)).copied().unwrap_or_default(),
             Said::Break(k) => t.matheo_break.get(k % t.matheo_break.len().max(1)).copied().unwrap_or_default(),
-            Said::Hello => t.matheo_hello,
-            Said::Hiding => t.matheo_hiding,
-            Said::Gone => t.matheo_gone,
             Said::Update => t.matheo_update,
             Said::Hi => t.matheo_hi,
             Said::Dock => t.matheo_dock,
@@ -723,7 +699,7 @@ fn matheo_grounds(screens: &[(Rect, Rect)], works: &[Rect], dock: Option<Rect>) 
     }
 }
 
-/// Mathéo, Riff Hero's green plant, his pot's foot at `foot`, `size` tall: a terracotta pot with a
+/// Mathéo, the green plant, his pot's foot at `foot`, `size` tall: a terracotta pot with a
 /// face, his big leaves swaying; held, his eyes wide and his leaves flapping.
 #[allow(dead_code)]
 fn paint_matheo(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, held: bool) {
@@ -744,10 +720,8 @@ struct Look {
     tired: bool,
     /// Friday afternoon: sunglasses.
     shades: bool,
-    /// Waving a leaf at Gérard passing by: towards which side (1 right, -1 left, 0 not).
+    /// Waving a leaf (a gesture, his dance): towards which side (1 right, -1 left, 0 not).
     wave: f32,
-    /// Hiding from the 10 o'clock horde (0 to 1): leaves pulled in, trembling, eyes wide.
-    hide: f32,
     /// Hopping to be noticed (points off the floor).
     hop: f32,
     /// Grown, well watered: leaves more (up to 3), and a flower.
@@ -771,8 +745,7 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
     let held = look.held;
     let u = size / 70.0;
     let ground = foot;
-    let tremble = if look.hide > 0.3 { (now * 47.0).sin() as f32 * 0.9 * look.hide } else { 0.0 };
-    let foot = foot - Vec2::new(-tremble, look.hop);
+    let foot = foot - Vec2::new(0.0, look.hop);
     let pivot = foot - Vec2::new(0.0, 20.0 * u);
     let (sin, cos) = look.tilt.sin_cos();
     let at = |x: f32, y: f32| {
@@ -799,7 +772,7 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
         } else if look.glad {
             let arch: Vec<Pos2> = (0..=6).map(|k| { let a = k as f32 / 6.0 * std::f32::consts::PI; at(x - 2.4 * a.cos(), y - 1.6 * a.sin()) }).collect();
             painter.add(egui::Shape::line(arch, Stroke::new(1.5 * u, ink)));
-        } else if held || look.hide > 0.5 {
+        } else if held {
             painter.circle_filled(at(x, y), 3.2 * u, Color32::WHITE);
             painter.circle_filled(at(x, y), 1.8 * u, Color32::from_rgb(40, 30, 24));
         } else if look.tired {
@@ -880,13 +853,13 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
             // Grown: younger leaves between the first ones, drawn behind them.
             let leaves: Vec<(f32, f32)> = [(-0.75f32, 26.0f32), (0.35, 33.0), (0.85, 25.0)].into_iter().take(look.extra.min(3)).chain([(-1.0, 30.0), (-0.45, 38.0), (0.1, 42.0), (0.6, 36.0), (1.1, 28.0)]).collect();
             let first = leaves.len() - 5;
-            // Waving at Gérard: the outer leaf on his side.
+            // Waving: the outer leaf on his side.
             let waving = if look.wave > 0.0 { Some(leaves.len() - 1) } else if look.wave < 0.0 { Some(first) } else { None };
             for (k, &(angle, len)) in leaves.iter().enumerate() {
                 let sway = (now * speed + k as f64 * 0.9).sin() as f32 * if held { 0.25 } else { 0.08 };
-                let len = len * (1.0 - 0.15 * look.wilt) * (1.0 - 0.7 * look.hide);
+                let len = len * (1.0 - 0.15 * look.wilt);
                 let bend = if angle.abs() < 0.3 { droop * 0.6 } else { 0.0 };
-                let mut a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.6 * look.hide) * (1.0 - 0.75 * look.reach) + bend + sway + look.tilt;
+                let mut a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.75 * look.reach) + bend + sway + look.tilt;
                 if waving == Some(k) {
                     a = -std::f32::consts::FRAC_PI_2 + look.wave * (0.75 + (now * 12.0).sin() as f32 * 0.35) + look.tilt;
                 }
@@ -924,7 +897,7 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
                 let sway = (now * speed * 0.8).sin() as f32 * 0.06;
                 let a = -std::f32::consts::FRAC_PI_2 + 0.12 + droop * 0.9 + sway + look.tilt;
                 let base = at(1.0, -32.0);
-                let top = base + Vec2::angled(a) * 50.0 * u * (1.0 - 0.6 * look.hide);
+                let top = base + Vec2::angled(a) * 50.0 * u;
                 let bend = base.lerp(top, 0.5) + Vec2::angled(a + 1.4) * 3.0 * u;
                 let stem: Vec<Pos2> = (0..=10).map(|i| { let t = i as f32 / 10.0; let m = 1.0 - t; (base.to_vec2() * m * m + bend.to_vec2() * 2.0 * m * t + top.to_vec2() * t * t).to_pos2() }).collect();
                 painter.add(egui::Shape::line(stem, Stroke::new(1.6 * u, fade(Color32::from_rgb(60, 130, 50), (120, 100, 50)))));
@@ -1412,7 +1385,7 @@ pub(crate) fn run(mut settings: Settings) {
                 Some(k) => (Some(k), Instant::now() + Duration::from_secs(3) - TOUR_BEFORE),
                 None => (None, Instant::now()),
             });
-            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, logged: String::new(), glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, tour }))
+            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, logged: String::new(), glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, tour }))
         }),
     );
     match result {
@@ -1634,18 +1607,30 @@ impl eframe::App for Overlay {
         if self.full.1.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
             let all = os::screens();
             let screens: Vec<Rect> = if all.is_empty() { vec![self.screen] } else { all.into_iter().map(|s| s.0).collect() };
-            // Not for Ronnie (full screen too): he stays over it.
-            let ronnie = crate::ronnie::in_front();
-            self.full = (screens.into_iter().filter(|s| !ronnie && os::full_screen(*s)).collect(), Some(Instant::now()));
+            // On a call: away from every screen, his bubble gone; back once you hang up, popping out,
+            // quiet a while.
+            let call = crate::call::on_call();
+            if call && !self.call {
+                self.matheo.tip = None;
+            } else if self.call && !call {
+                self.pop = Some(Instant::now());
+                self.matheo.next_tip = self.matheo.next_tip.max(Instant::now() + AFTER_CALL);
+                self.care.calm(AFTER_CALL);
+            }
+            self.call = call;
+            // Not for his own window (as big as the screen, in front after a click on him).
+            let ours = crate::front::ours();
+            self.full = (screens.into_iter().filter(|s| call || (!ours && os::full_screen(*s))).collect(), Some(Instant::now()));
             // The journal: the screens, those hidden from (full screen), this window, where he stands,
             // his windows; when it changes.
             let real = ctx.input(|i| i.viewport().inner_rect);
             let mut others: Vec<&usize> = self.others.keys().collect();
             others.sort();
             let state = format!(
-                "écrans {:?} ; plein écran {:?} ; fenêtre {:?} (réelle {real:?}) ; Mathéo {:?} ; ses fenêtres {others:?} ; souris {:?}{}{} ; attrapé {} ; menu {:?}",
+                "écrans {:?} ; plein écran {:?}{} ; fenêtre {:?} (réelle {real:?}) ; Mathéo {:?} ; ses fenêtres {others:?} ; souris {:?}{}{} ; attrapé {} ; menu {:?}",
                 os::screens(),
                 self.full.0,
+                if self.call { " (en appel)" } else { "" },
                 self.screen,
                 self.matheo.at.map(|p| (p.x.round(), p.y.round())),
                 mouse.at.map(|p| (p.x.round(), p.y.round())),
@@ -1972,7 +1957,7 @@ impl eframe::App for Overlay {
             }
             if plant.tip.is_some_and(|(said, since)| since.elapsed() >= said.lasts() || (!self.settings.tips && matches!(said, Said::Tip(_)))) {
                 plant.tip = None;
-            } else if self.settings.tips && plant.quiet.is_none() && plant.tip.is_none() && moment >= plant.next_tip && plant.moved.1.elapsed() < TIP_IDLE && plant.grab.is_none() {
+            } else if self.settings.tips && !self.call && plant.quiet.is_none() && plant.tip.is_none() && moment >= plant.next_tip && plant.moved.1.elapsed() < TIP_IDLE && plant.grab.is_none() {
                 plant.advise();
             }
             match plant.can {
@@ -2019,7 +2004,9 @@ impl eframe::App for Overlay {
             self.matheo.friday = friday();
             self.season = Season::now();
         }
-        self.care.step(&mut self.matheo, self.settings.tips, self.settings.hours, self.settings.name.is_some(), mouse.at, self.season);
+        if !self.call {
+            self.care.step(&mut self.matheo, self.settings.tips, self.settings.hours, self.settings.name.is_some(), mouse.at, self.season);
+        }
         // His eyes following the pointer near him (back ahead when it goes away), smoothly.
         let to = self.matheo.at.zip(mouse.at).map_or(Vec2::ZERO, |(at, p)| {
             let d = p - (at - Vec2::new(0.0, MATHEO_H * 0.25));
@@ -2352,7 +2339,7 @@ fn release_keys() {
     }
 }
 
-/// What Mathéo says of his own (Ronnie's Mathéo has none of it): his hours (the break at 10 and 16,
+/// What Mathéo says of his own: his hours (the break at 10 and 16,
 /// lunch at 12, home at 18), Monday morning, the lamp on winter evenings, working at the weekend,
 /// back after a long while away; and between his advice, in turn, his care: the eyes, sitting up,
 /// breathing (a big glass of water too in summer).
@@ -2448,6 +2435,14 @@ const CARE_GAP: Duration = Duration::from_secs(8 * 60);
 const QUIET_GAP: Duration = Duration::from_secs(2 * 60);
 /// Away that long (the pointer still, the computer asleep): glad to see you back.
 const AWAY_LONG: Duration = Duration::from_secs(3600);
+/// Nothing of his own (but what's new, hello again, your name) that long after his start: his
+/// entrance first, not straight into advice.
+const SETTLE: Duration = Duration::from_secs(3 * 60);
+/// Back from a call: his advice and his own words not before that long.
+const AFTER_CALL: Duration = Duration::from_secs(5 * 60);
+/// His hours (the break, lunch, home): said only when he was there that long before it was time
+/// (started at 10:05, no « break time! » at once: you've only just sat down).
+const CLOCK_SINCE: u32 = 20;
 /// Your name asked that long after his start (after his hello).
 const ASK_NAME_AFTER: Duration = Duration::from_secs(2);
 /// Breathing with him: what he says first (seconds), breathing in, out, how many times, the end.
@@ -2500,8 +2495,11 @@ struct Care {
     bubble: Instant,
     /// The pointer's last place and when it moved (the wall clock: the computer's sleep counts).
     seen: (Option<Pos2>, std::time::SystemTime),
-    /// His start, and whether he asked your name since.
+    /// His start (and on the clock: see `day_due`), and whether he asked your name since.
     start: Instant,
+    /// Nothing of his own before (his start, back from a call), but what's new, hello again, your name.
+    settle: Instant,
+    from: chrono::NaiveDateTime,
     asked: bool,
     /// His very first start (his hello first), else hello again before asking.
     first: bool,
@@ -2515,7 +2513,12 @@ struct Care {
 impl Care {
     fn new(first: bool, news: bool) -> Self {
         let care = if care_forced() { Duration::from_secs(5) } else { CARE_FIRST };
-        Self { said: (None, Vec::new()), next: Instant::now() + care, turn: 0, bubble: Instant::now() - CARE_GAP, seen: (None, std::time::SystemTime::now()), start: Instant::now(), asked: false, first, variant: (None, 0), seed: 0, news }
+        Self { said: (None, Vec::new()), next: Instant::now() + care, turn: 0, bubble: Instant::now() - CARE_GAP, seen: (None, std::time::SystemTime::now()), start: Instant::now(), settle: Instant::now() + SETTLE, from: started(), asked: false, first, variant: (None, 0), seed: 0, news }
+    }
+
+    /// Nothing of his own for `quiet` from now on (back from a call).
+    fn calm(&mut self, quiet: Duration) {
+        self.settle = self.settle.max(Instant::now() + quiet);
     }
 
     /// Which words the bubble `tip` (what, since when) says: picked at random once a bubble. The
@@ -2573,6 +2576,9 @@ impl Care {
             plant.tip = Some((Said::Own(Own::AskName), moment));
             return;
         }
+        if Instant::now() < self.settle && !care_forced() {
+            return;
+        }
         let free = tips && plant.quiet.is_none_or(|until| unix_now() >= until) && plant.grab.is_none() && plant.moved.1.elapsed() < TIP_AWAY;
         if !free {
             return;
@@ -2586,7 +2592,7 @@ impl Care {
         if self.said.0 != Some(now.date()) {
             self.said = (Some(now.date()), Vec::new());
         }
-        if only_advice && let Some(own) = day_due(now, hours, &self.said.1) {
+        if only_advice && let Some(own) = day_due(now, hours, &self.said.1, self.from) {
             self.said.1.push(own);
             plant.tip = Some((Said::Own(own), moment));
             return;
@@ -2701,12 +2707,14 @@ fn personal(said: Said, text: &str, name: Option<&str>, t: &crate::i18n::Strings
 /// What to say once today at `now`, if anything (`said`: what was, today): Monday morning, his time
 /// reminders on weekdays (`hours`, in their first half hour), the lamp at 5 pm from November to
 /// January, working at the weekend.
-fn day_due(now: chrono::NaiveDateTime, hours: crate::settings::Hours, said: &[Own]) -> Option<Own> {
+fn day_due(now: chrono::NaiveDateTime, hours: crate::settings::Hours, said: &[Own], from: chrono::NaiveDateTime) -> Option<Own> {
     use chrono::{Datelike, Timelike};
     let (h, day) = (now.hour(), now.weekday().number_from_monday());
     let minute = h * 60 + now.minute();
     let weekday = day <= 5;
-    let clock = (0..hours.at.len()).find(|&k| hours.on && weekday && (hours.at[k]..hours.at[k] + 30).contains(&minute) && !said.contains(&Own::Clock(k)));
+    // There since: the start of the day if he started before today.
+    let since = if from.date() < now.date() { 0 } else { from.hour() * 60 + from.minute() };
+    let clock = (0..hours.at.len()).find(|&k| hours.on && weekday && (hours.at[k]..hours.at[k] + 30).contains(&minute) && since + CLOCK_SINCE <= hours.at[k] && !said.contains(&Own::Clock(k)));
     [
         (day == 1 && (7..12).contains(&h), Own::Monday),
         (clock.is_some(), Own::Clock(clock.unwrap_or_default())),
@@ -2730,6 +2738,11 @@ fn clock_now() -> chrono::NaiveDateTime {
     forced.unwrap_or_else(|| chrono::Local::now().naive_local())
 }
 
+/// His start on the clock; with `MATHEO_CLOCK` (its time fixed), long before, his hours all due.
+fn started() -> chrono::NaiveDateTime {
+    if forced_clock().is_some() { chrono::NaiveDateTime::default() } else { clock_now() }
+}
+
 /// Debug builds: `MATHEO_CARE=1`, his care 5 seconds after the start, then every 20 seconds.
 fn care_forced() -> bool {
     cfg!(debug_assertions) && std::env::var_os("MATHEO_CARE").is_some()
@@ -2743,7 +2756,7 @@ mod care_tests {
     use crate::settings::Hours;
 
     fn day_due_(now: chrono::NaiveDateTime, said: &[Own]) -> Option<Own> {
-        day_due(now, Hours::default(), said)
+        day_due(now, Hours::default(), said, at(1, 0, 0))
     }
 
     fn at(d: u32, h: u32, m: u32) -> chrono::NaiveDateTime {
@@ -2787,6 +2800,16 @@ mod care_tests {
         // Another bubble: words picked again (the same ones only by chance).
         let picks: Vec<usize> = (0..8).map(|k| care.variant(Some((Said::Ouch, start + Duration::from_secs(5 * (k + 1)))))).collect();
         assert!(picks.windows(2).any(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn no_break_when_you_have_only_just_started() {
+        let hours = Hours::default();
+        assert_eq!(day_due(at(17, 10, 10), hours, &[], at(17, 10, 5)), None, "started at 10:05");
+        assert_eq!(day_due(at(17, 10, 0), hours, &[], at(17, 9, 50)), None, "started ten minutes before");
+        assert_eq!(day_due(at(17, 10, 0), hours, &[], at(17, 9, 40)), Some(Own::Clock(0)), "there twenty minutes before");
+        assert_eq!(day_due(at(17, 12, 0), hours, &[], at(17, 10, 5)), Some(Own::Clock(1)), "lunch, later on");
+        assert_eq!(day_due(at(17, 10, 0), hours, &[], at(16, 23, 50)), Some(Own::Clock(0)), "started the day before");
     }
 
     #[test]
@@ -2877,10 +2900,10 @@ mod care_tests {
     fn his_hours_as_set_in_his_menu() {
         let mut hours = Hours::default();
         hours.shift(1, 30);
-        assert_eq!(day_due(at(17, 12, 10), hours, &[]), None, "lunch moved to 12:30");
-        assert_eq!(day_due(at(17, 12, 35), hours, &[]), Some(Own::Clock(1)));
+        assert_eq!(day_due(at(17, 12, 10), hours, &[], at(1, 0, 0)), None, "lunch moved to 12:30");
+        assert_eq!(day_due(at(17, 12, 35), hours, &[], at(1, 0, 0)), Some(Own::Clock(1)));
         hours.on = false;
-        assert_eq!(day_due(at(17, 12, 35), hours, &[]), None, "off");
+        assert_eq!(day_due(at(17, 12, 35), hours, &[], at(1, 0, 0)), None, "off");
         hours.shift(3, -24 * 60);
         assert_eq!(hours.at[3], 0);
         hours.shift(3, 48 * 60);
@@ -2974,7 +2997,7 @@ fn paint_name_bubble(painter: &egui::Painter, foot: Pos2, question: &str, typed:
     [r, field, ok, skip]
 }
 
-/// A season's outfit, Mathéo's own (Ronnie's Mathéo has none): put on over his drawing.
+/// A season's outfit: put on over his drawing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Season {
     /// December 1 to 25: a Santa hat, snow falling.
@@ -3062,8 +3085,7 @@ fn paint_season(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, look: 
     let u = size / 70.0;
     let ground = foot;
     // As in `paint_matheo_as`.
-    let tremble = if look.hide > 0.3 { (now * 47.0).sin() as f32 * 0.9 * look.hide } else { 0.0 };
-    let foot = foot - Vec2::new(-tremble, look.hop);
+    let foot = foot - Vec2::new(0.0, look.hop);
     let pivot = foot - Vec2::new(0.0, 20.0 * u);
     let (sin, cos) = look.tilt.sin_cos();
     let at = |x: f32, y: f32| {
@@ -3246,7 +3268,7 @@ mod season_tests {
     }
 }
 
-// Which plant he is (Ronnie's Mathéo has only his leaves): drawn by `paint_matheo_as` instead of his
+// Which plant he is: drawn by `paint_matheo_as` instead of his
 // leaves and his flower, on the same pot with the same face. Paloma, a cactus; Hélio, a sunflower.
 
 /// `c` towards `to` as he wilts (`wilt`, 0 to 1), as his leaves yellow.
@@ -3292,7 +3314,7 @@ fn paint_skin(painter: &egui::Painter, look: Look, now: f64, u: f32, at: &dyn Fn
 fn paint_cactus(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &dyn Fn(Vec2) -> Pos2, speed: f64, droop: f32) {
     let t = now as f32;
     let w = 10.0f32;
-    let h = (40.0 + 4.0 * look.extra.min(3) as f32) * (1.0 - 0.45 * look.hide) * (1.0 - 0.1 * look.wilt);
+    let h = (40.0 + 4.0 * look.extra.min(3) as f32) * (1.0 - 0.1 * look.wilt);
     // Leaning around his foot: swaying a little, more when held, over to one side when thirsty.
     let lean = (now * speed).sin() as f32 * if look.held { 0.16 } else { 0.03 } + droop * 0.22;
     let (sn, cs) = lean.sin_cos();
@@ -3401,11 +3423,11 @@ fn paint_sunflower(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &d
     // Watered well today: a little sunflower beside him, behind.
     if look.flower {
         let sway = (now * speed * 0.8 + 1.7).sin() as f32 * 0.05;
-        let small = stem(Vec2::new(-2.0, 0.0), 30.0 * (1.0 - 0.6 * look.hide), -0.42 + sway - droop * 0.3);
+        let small = stem(Vec2::new(-2.0, 0.0), 30.0, -0.42 + sway - droop * 0.3);
         painter.add(egui::Shape::line(small.iter().map(|&v| up(v)).collect(), Stroke::new(1.8 * u, stem_color)));
         sunflower_head(painter, look, up, small[small.len() - 1], 0.55, face, u);
     }
-    let h = (48.0 + 3.0 * look.extra.min(3) as f32) * (1.0 - 0.6 * look.hide) * (1.0 - 0.1 * look.wilt);
+    let h = (48.0 + 3.0 * look.extra.min(3) as f32) * (1.0 - 0.1 * look.wilt);
     let sway = (now * speed * 0.8).sin() as f32 * if look.held { 0.2 } else { 0.04 };
     let main = stem(Vec2::ZERO, h, sway + droop * 0.5);
     painter.add(egui::Shape::line(main.iter().map(|&v| up(v)).collect(), Stroke::new(2.6 * u, stem_color)));
@@ -3422,7 +3444,7 @@ fn paint_sunflower(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &d
             waved = true;
             a = side * (0.5 + (t * 12.0).sin() * 0.35);
         }
-        let len = 17.0 * (1.0 - 0.15 * look.wilt) * (1.0 - 0.5 * look.hide);
+        let len = 17.0 * (1.0 - 0.15 * look.wilt);
         let dir = Vec2::new(a.sin(), a.cos());
         let across = Vec2::new(dir.y, -dir.x);
         let start = base + dir * 2.0;
@@ -3441,7 +3463,7 @@ fn paint_sunflower(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &d
     }
     sunflower_head(painter, look, up, main[main.len() - 1], 1.0, face, u);
     if let Some(season) = look.feast {
-        paint_sunflower_feast(painter, season, up, main[main.len() - 1], 1.0 - 0.3 * look.hide, u, t);
+        paint_sunflower_feast(painter, season, up, main[main.len() - 1], 1.0, u, t);
     }
 }
 
@@ -3594,7 +3616,7 @@ fn easter_egg(painter: &egui::Painter, c: Pos2, s: f32, color: Color32) {
 /// A sunflower's head at `c` (his units, upwards), `scale` its size: two rings of petals (hanging
 /// as he wilts), its brown heart and its seeds turned towards `face`.
 fn sunflower_head(painter: &egui::Painter, look: Look, up: &dyn Fn(Vec2) -> Pos2, c: Vec2, scale: f32, face: Vec2, u: f32) {
-    let k = scale * (1.0 - 0.3 * look.hide);
+    let k = scale;
     let rings = [
         (0.5f32, 9.0f32, Color32::from_rgb(240, 160, 30), Color32::from_rgb(190, 110, 20)),
         (0.0, 8.0, Color32::from_rgb(252, 208, 48), Color32::from_rgb(210, 150, 20)),
@@ -3709,7 +3731,7 @@ fn paint_swap_dirt(painter: &egui::Painter, foot: Pos2, size: f32, look: Look, t
 }
 
 /// What he says about himself, in French, said by a she (Paloma): each masculine word of his
-/// sentences and its feminine (the sentences come from Ronnie's: see the test below).
+/// sentences and its feminine (see the test below).
 const SHE: [(&str, &str); 6] = [
     ("arrosé ce matin", "arrosée ce matin"),
     ("tout seul", "toute seule"),
@@ -3784,8 +3806,8 @@ mod skin_tests {
         for tilt in [-3.0f32, -1.2, -0.4, 0.4, 1.2, 3.0] {
             looks.push(Look { tilt, ..Look::default() });
         }
-        for (squash, hop, hide, wilt, sink) in [(0.3f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32), (-0.2, 20.0, 0.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 0.0, 0.6), (0.0, 0.0, 0.0, 0.0, -0.1)] {
-            looks.push(Look { squash, hop, hide, wilt, sink, ..Look::default() });
+        for (squash, hop, wilt, sink) in [(0.3f32, 0.0f32, 0.0f32, 0.0f32), (-0.2, 20.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 0.6), (0.0, 0.0, 0.0, -0.1)] {
+            looks.push(Look { squash, hop, wilt, sink, ..Look::default() });
         }
         looks.push(Look { held: true, wave: 1.0, extra: 3, flower: true, tired: true, glad: true, gaze: egui::Vec2::new(1.0, -1.0), ..Look::default() });
         for skin in Skin::ALL {
@@ -3824,7 +3846,7 @@ mod skin_tests {
     }
 }
 
-/// Mathéo's own antics, put over the physics taken from Ronnie (Ronnie's Mathéo has none): now and
+/// His antics, put over his physics: now and
 /// then a parachute when he falls from high, dust where he lands and slides, squashed and wobbling
 /// as he lands, his eyes wide in the air, leaning back as he slides.
 #[derive(Default)]
@@ -3974,7 +3996,7 @@ impl Antics {
             self.blown.push((at - Vec2::new(0.0, 9.0), moment, drift));
         }
         self.blown.retain(|b| b.1.elapsed().as_secs_f32() < BLOWN_LASTS);
-        let acting = matches!(plant.tip, Some((Said::Own(Own::Breathe | Own::Back), _))) || plant.tip.is_some_and(|(said, _)| gesture_of(said).is_some());
+        let acting = matches!(plant.tip, Some((Said::Own(Own::Breathe | Own::Back | Own::MoodUp), _))) || plant.tip.is_some_and(|(said, _)| gesture_of(said).is_some());
         acting || self.chute.is_some() || !self.puffs.is_empty() || !self.blown.is_empty() || self.landed.is_some()
     }
 
@@ -3986,7 +4008,8 @@ impl Antics {
             look.held = true;
         }
         // What he says, acted: breathing with you (taller breathing in, his leaves up), what he
-        // advises shown (see `gesture`), hopping, glad, to see you back.
+        // advises shown (see `gesture`), hopping, glad, to see you back, his little leaf dance when
+        // you're well.
         let upright = look.tilt.abs() < 0.3 && self.landed.is_none();
         if upright && let Some((g, t)) = gesture(plant.tip) {
             let p = pose(g, t);
@@ -4014,6 +4037,16 @@ impl Antics {
                     look.glad = full > 0.5;
                 }
             }
+            Some((Said::Own(Own::MoodUp), since)) if upright && since.elapsed().as_secs_f32() < DANCE_LASTS => {
+                // Swaying from side to side, hopping, a leaf up on one side then the other.
+                let t = since.elapsed().as_secs_f32();
+                let fade = (1.0 - t / DANCE_LASTS).min(1.0);
+                let sway = (t * 7.0).sin();
+                look.glad = true;
+                look.tilt += 0.13 * sway * fade;
+                look.hop += (t * 14.0).sin().abs() * 6.0 * fade;
+                look.wave = if sway >= 0.0 { 1.0 } else { -1.0 };
+            }
             Some((Said::Own(Own::Back), since)) => {
                 look.glad = true;
                 let t = since.elapsed().as_secs_f32();
@@ -4034,6 +4067,9 @@ impl Antics {
         look
     }
 }
+
+/// His little leaf dance (you're well): how long, in seconds.
+const DANCE_LASTS: f32 = 3.0;
 
 /// 0 to 1, a little past 1 then back (an opening that overshoots).
 fn ease_out(t: f32) -> f32 {
@@ -4091,7 +4127,7 @@ fn paint_antics_front(painter: &egui::Painter, antics: &Antics, size: f32, origi
     }
 }
 
-/// What he shows of what he advises (Ronnie's Mathéo only says it): moving, sitting up, the eyes.
+/// What he shows of what he advises: moving, sitting up, the eyes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Gesture {
     /// A few steps on the spot, waddling.
@@ -4420,49 +4456,12 @@ mod os {
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFRelease(cf: *const c_void);
-        static kCFBooleanTrue: *const c_void;
     }
 
-    // The window server's own calls (private, used by the pointer utilities): with this property, a
-    // process hides the pointer even while another one is in front.
+    // The window server's own connection (private): its spaces, see `full_screen`.
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn _CGSDefaultConnection() -> i32;
-        fn CGSSetConnectionProperty(cid: i32, target: i32, key: *const c_void, value: *const c_void) -> i32;
-        fn CGDisplayHideCursor(display: u32) -> i32;
-        fn CGDisplayShowCursor(display: u32) -> i32;
-    }
-
-    thread_local! {
-        /// How many times the pointer was hidden, and when last.
-        static HIDDEN: std::cell::Cell<(u32, Option<std::time::Instant>)> = const { std::cell::Cell::new((0, None)) };
-    }
-
-    /// The system's pointer hidden (`hide`) or shown again. Hidden once, it stays in sight on recent
-    /// macOS: it is hidden again every half second while it should be, and shown again as many times
-    /// as it was hidden (the window server counts them).
-    pub(super) fn hide_pointer(hide: bool) {
-        static ALLOWED: std::sync::Once = std::sync::Once::new();
-        let (count, last) = HIDDEN.get();
-        // SAFETY: the window server's calls on our own connection; the key is a CFString kept alive.
-        unsafe {
-            if hide {
-                ALLOWED.call_once(|| {
-                    let key = objc2_foundation::NSString::from_str("SetsCursorInBackground");
-                    let cid = _CGSDefaultConnection();
-                    CGSSetConnectionProperty(cid, cid, objc2::rc::Retained::as_ptr(&key).cast(), kCFBooleanTrue);
-                });
-                if last.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(500)) {
-                    CGDisplayHideCursor(0);
-                    HIDDEN.set((count + 1, Some(std::time::Instant::now())));
-                }
-            } else if count > 0 {
-                for _ in 0..count {
-                    CGDisplayShowCursor(0);
-                }
-                HIDDEN.set((0, None));
-            }
-        }
     }
 
     #[repr(C)]
@@ -4507,11 +4506,11 @@ mod os {
     /// `screen` (points, top left origin) shows a film, a game, a window in full screen: its desktop
     /// is a full-screen one (an app's own, the menu bar hidden; on a screen with a notch the window
     /// stops under it, so its size alone wouldn't tell), or the app in front covers it whole. Not when
-    /// that app is Ronnie.
+    /// that app is Mathéo.
     pub(super) fn full_screen(screen: Rect) -> bool {
         let Some(front) = objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication() else { return false };
         let pid = front.processIdentifier();
-        if pid as u32 == std::os::unix::process::parent_id() || pid as u32 == std::process::id() {
+        if pid as u32 == std::process::id() {
             return false;
         }
         covered(screen, pid, full_space(screen))
@@ -4602,19 +4601,6 @@ mod os {
             CFRelease(list);
             full
         }
-    }
-
-    /// The pointer shown by the system (whichever app set it) is the plain arrow: same hot spot, same
-    /// size (the arrow-like ones too: the contextual menu's, the copy's...).
-    pub(super) fn plain_pointer() -> bool {
-        use objc2_app_kit::NSCursor;
-        // Deprecated for screen captures, but the only way to see another app's pointer.
-        #[allow(deprecated)]
-        let Some(current) = NSCursor::currentSystemCursor() else { return true };
-        let arrow = NSCursor::arrowCursor();
-        let (a, b) = (current.hotSpot(), arrow.hotSpot());
-        let (sa, sb) = (current.image().size(), arrow.image().size());
-        (a.x - b.x).abs() < 0.5 && (a.y - b.y).abs() < 0.5 && (sa.width - sb.width).abs() < 0.5 && (sa.height - sb.height).abs() < 0.5
     }
 
     /// The pointer, in points from the main screen's top left (as the windows are placed).
@@ -4827,9 +4813,6 @@ mod os {
         Mouse { at: Some(Pos2::new(p.x as f32 / scale, p.y as f32 / scale)), pressed, right }
     }
 
-    /// Windows keeps its pointer (replacing it system-wide would outlive a crash).
-    pub(super) fn hide_pointer(_hide: bool) {}
-
     /// The window in front (not the desktop's) covers its whole monitor: a film, a game.
     pub(super) fn full_screen(_screen: Rect) -> bool {
         use windows_sys::Win32::Foundation::RECT;
@@ -4852,17 +4835,6 @@ mod os {
             let mut info: MONITORINFO = std::mem::zeroed();
             info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
             GetMonitorInfoW(m, &mut info) != 0 && r.left <= info.rcMonitor.left && r.top <= info.rcMonitor.top && r.right >= info.rcMonitor.right && r.bottom >= info.rcMonitor.bottom
-        }
-    }
-
-    /// The system's pointer is the plain arrow.
-    pub(super) fn plain_pointer() -> bool {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{CURSORINFO, GetCursorInfo, IDC_ARROW, LoadCursorW};
-        // SAFETY: plain Win32 calls on values owned here.
-        unsafe {
-            let mut info: CURSORINFO = std::mem::zeroed();
-            info.cbSize = std::mem::size_of::<CURSORINFO>() as u32;
-            GetCursorInfo(&mut info) == 0 || info.hCursor == LoadCursorW(std::ptr::null_mut(), IDC_ARROW)
         }
     }
 
@@ -4960,7 +4932,7 @@ mod os {
 
 /// Linux: over X11 (under Wayland, through XWayland: a Wayland window can neither place itself nor stay
 /// above the others), in pixels (the process is started at scale 1). Under Wayland the pointer is only
-/// known while it is over an X11 window: the walkers and the horde show, the trail and the wand hardly.
+/// known while it is over an X11 window.
 #[cfg(all(unix, not(target_os = "macos")))]
 mod os {
     use std::sync::OnceLock;
@@ -5009,14 +4981,7 @@ mod os {
         }
     }
 
-    /// The system keeps its pointer (the wand drawn at its tip).
-    pub(super) fn hide_pointer(_hide: bool) {}
-
-    pub(super) fn plain_pointer() -> bool {
-        true
-    }
-
-    /// The active window (not ours, nor Ronnie's) is in full screen.
+    /// The active window (not ours) is in full screen.
     pub(super) fn full_screen(_screen: Rect) -> bool {
         let Some((conn, root)) = x() else { return false };
         let Some(&front) = values(conn, *root, "_NET_ACTIVE_WINDOW").first() else { return false };
@@ -5024,7 +4989,7 @@ mod os {
             return false;
         }
         let pid = values(conn, front, "_NET_WM_PID").first().copied();
-        if pid.is_some_and(|p| p == std::process::id() || p == std::os::unix::process::parent_id()) {
+        if pid == Some(std::process::id()) {
             return false;
         }
         atom(conn, "_NET_WM_STATE_FULLSCREEN").is_some_and(|full| values(conn, front, "_NET_WM_STATE").contains(&full))
@@ -5137,12 +5102,6 @@ mod os {
         Mouse::default()
     }
 
-    pub(super) fn hide_pointer(_hide: bool) {}
-
-    pub(super) fn plain_pointer() -> bool {
-        true
-    }
-
     pub(super) fn full_screen(_screen: Rect) -> bool {
         false
     }
@@ -5198,7 +5157,7 @@ mod tests {
             let t = lang.strings();
             assert!(t.matheo_water.contains(&matheo_tip(lang, 0)));
             assert!(t.matheo_moves.contains(&matheo_tip(lang, 1)));
-            for said in [Said::Tip(7), Said::Shaking, Said::Quiet, Said::Ouch, Said::Thanks, Said::Bed(12), Said::Thirsty, Said::Weekend(3), Said::Break(4), Said::Hello, Said::Hiding, Said::Gone] {
+            for said in [Said::Tip(7), Said::Shaking, Said::Quiet, Said::Ouch, Said::Thanks, Said::Bed(12), Said::Thirsty, Said::Weekend(3), Said::Break(4)] {
                 assert!(!said.text(lang).is_empty(), "{said:?}");
             }
         }

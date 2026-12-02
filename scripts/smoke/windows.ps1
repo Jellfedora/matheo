@@ -36,7 +36,7 @@ function Foot {
 }
 
 # The runner's pointer can't be moved (no mouse in its session): Mathéo, a debug build, reads it
-# from this file instead (MATHEO_TEST_POINTER, see test_pointer in scripts/sync/overlay_head.rs).
+# from this file instead (MATHEO_TEST_POINTER, see test_pointer in src/overlay.rs).
 $pointer = Join-Path (Get-Location) "smoke-pointer.txt"
 $env:MATHEO_TEST_POINTER = $pointer
 $script:at = @(200, 200)

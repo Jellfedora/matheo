@@ -1,5 +1,5 @@
-//! Updates from floor (the releases Mathéo's CI sends there, see floor's src/releases.js), as Ronnie
-//! does: a check at the start, every hour and when asked (his menu) finds a newer release; Mathéo says so, and once
+//! Updates from floor (the releases Mathéo's CI sends there, see floor's src/releases.js):
+//! a check at the start, every hour and when asked (his menu) finds a newer release; Mathéo says so, and once
 //! accepted (a click on his bubble, or his menu), the archive built for this system is downloaded,
 //! checked against its SHA-256 digest and its Ed25519 signature (made by the CI with a key floor never
 //! sees), swapped in place of the running app, which then starts again.
@@ -15,9 +15,9 @@ use sha2::{Digest, Sha256};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BASE: &str = "https://185.245.143.130/floor";
-/// The key the release archives are signed with (Ed25519, raw, base64): Ronnie's release key, its
-/// private half a secret of the CI (RONNIE_UPDATE_KEY), kept in ~/.ronnie-signing/update-ed25519.pem.
-const UPDATE_KEY: &str = "nH6V6OBML6aG9YXBSyUH8hxvaWRzK0CjgvF0TA+f/jw=";
+/// The key the release archives are signed with (Ed25519, raw, base64): its private half a secret of
+/// the CI (MATHEO_UPDATE_KEY), kept in ~/.matheo-signing/update-ed25519.pem.
+const UPDATE_KEY: &str = "wps1dg4EOUyC0my42QGGVPJyBlrj6T+O+s9kyBIPEhw=";
 /// Refuse absurd downloads (the archive is a few MB).
 const MAX_DOWNLOAD: u64 = 100 * 1024 * 1024;
 
@@ -332,9 +332,9 @@ mod tests {
     /// A signature made by the release key (openssl pkeyutl -sign -rawin, as the CI does).
     #[test]
     fn checks_the_signature() {
-        let sig = "ZqJjpCCzVHq6qH9cAzP6P1PsG6Zu5xLwEkEk1Wh0raoqP+RJQ/cnDX2etEfZeIBaefpT5WH80LKFgdzZgluEDg==";
-        assert!(signed(b"ronnie update test", sig));
-        assert!(!signed(b"ronnie update tesT", sig));
+        let sig = "YYbT1iCFd5nONbW2xZkm3gJ9c70wdzpoPiEe5254sxetWQRBjHFIyXR78a+8wCktiWKTKtywTuyPexQnEhR2AA==";
+        assert!(signed(b"matheo update test", sig));
+        assert!(!signed(b"matheo update tesT", sig));
     }
 
     #[test]

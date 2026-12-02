@@ -18,7 +18,7 @@ Darwin)
     cp target/aarch64-apple-darwin/release/matheo "$app/Contents/MacOS/matheo"
     cp assets/Matheo.icns "$app/Contents/Resources/"
     sed "s/{{VERSION}}/$version/g" packaging/macos/Info.plist >"$app/Contents/Info.plist"
-    # Ronnie's self-signed certificate when SIGN_IDENTITY names it (the Accessibility permission then
+    # His self-signed certificate when SIGN_IDENTITY names it (the Accessibility permission then
     # survives updates); else ad hoc.
     codesign --force --deep --sign "${SIGN_IDENTITY:--}" "$app"
     tar -C dist/stage -czf dist/matheo-universal-apple-darwin.tar.gz "Mathéo.app"

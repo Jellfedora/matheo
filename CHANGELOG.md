@@ -5,6 +5,9 @@ Les nouveautés de chaque version de Mathéo. La section d'une version sert auss
 ## [Unreleased]
 
 - **Il montre l’exemple** : quand il te conseille de bouger, il le fait avec toi. Il marche sur place, lève les genoux, se hausse sur la pointe des pieds, s’étire les feuilles au ciel, roule et hausse les épaules, penche la tête, fait le moulin… Pour la posture, il s’avachit puis se redresse ; pour les yeux, il regarde au loin puis les ferme ; pour respirer, il gonfle en levant les feuilles et souffle de petits nuages. Paloma et Hélio lèvent aussi les bras.
+- **En appel, il s’éclipse** : dès qu’un appel commence (Teams, Zoom, Meet…), il disparaît de l’écran, et revient d’un bond quand tu raccroches, sans te parler tout de suite.
+- **Plus logique au démarrage** : à peine lancé, il ne te demande plus de faire une pause ou un exercice. Il laisse passer quelques minutes, et ne rappelle l’heure de la pause, du repas ou du retour que s’il était déjà là un moment avant.
+- **Sa petite danse des feuilles** : quand tu lui dis que ça va, il la fait vraiment, au lieu de seulement l’annoncer.
 - **Corrigé sous Windows** : les boutons réduire, agrandir et fermer des autres fenêtres apparaissaient en double tant qu’il tournait.
 
 ## [0.4.0] - 2026-11-24
@@ -64,7 +67,6 @@ Les nouveautés de chaque version de Mathéo. La section d'une version sert auss
 - **Ses tenues de saison** : bonnet de Père Noël et neige du 1er au 25 décembre, chapeau de fête et confettis au Nouvel an, nœud rouge et cœurs à la Saint-Valentin, oreilles de lapin et œuf de Pâques la semaine de Pâques, chapeau de sorcière et chauve-souris pour Halloween.
 - **Écrans l’un au-dessus de l’autre** : posé sur l’écran du bas, il y reste (il remontait tout seul sur celui du haut).
 - **Plusieurs écrans** : il ne bouge plus du tout quand la souris passe d’un écran à l’autre.
-- **Ronnie en plein écran** : Mathéo reste visible par-dessus. Il se cache toujours devant un film ou un jeu en plein écran.
 
 ## [0.1.2] - 2026-11-19
 
@@ -78,7 +80,7 @@ Les nouveautés de chaque version de Mathéo. La section d'une version sert auss
 
 ## [0.1.0] - 2026-11-18
 
-Première version : Mathéo, la plante verte de Ronnie, en appli à part pour macOS, Windows et Linux.
+Première version : Mathéo, la plante verte, pour macOS, Windows et Linux.
 
 - **Il veille sur toi** : toutes les demi-heures, une bulle te rappelle de boire un verre d’eau ou de bouger un peu (étirements, quelques pas, les yeux au loin), seulement quand tu es devant l’écran. Après 2 h sans pause, il insiste en sautillant.
 - **L’arrosoir** : avec chaque rappel d’eau, un petit arrosoir vert. Un clic, il arrose Mathéo. Oublie-le et il dépérit ; bien arrosé, il grandit jusqu’à fleurir.
