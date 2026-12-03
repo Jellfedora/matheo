@@ -2,6 +2,11 @@
 
 Les nouveautés de chaque version de Mathéo. La section d'une version sert aussi de notes à sa page de téléchargement.
 
+## [0.5.1] - 2026-12-03
+
+- **Un bonnet de Noël tout propre** : le bonnet de Mathéo et celui d’Hélio ne sont plus traversés par une barre rouge foncé ; leur pointe retombe joliment, pompon au bout.
+- **Plus léger quand tu le tiens** : le promener avec la souris sollicite beaucoup moins le processeur et la carte graphique.
+
 ## [0.5.0] - 2026-12-02
 
 - **Il montre l’exemple** : quand il te conseille de bouger, il le fait avec toi. Il marche sur place, lève les genoux, se hausse sur la pointe des pieds, s’étire les feuilles au ciel, roule et hausse les épaules, penche la tête, fait le moulin… Pour la posture, il s’avachit puis se redresse ; pour les yeux, il regarde au loin puis les ferme ; pour respirer, il gonfle en levant les feuilles et souffle de petits nuages. Paloma et Hélio lèvent aussi les bras.
