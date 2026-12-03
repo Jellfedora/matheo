@@ -3354,13 +3354,13 @@ fn paint_season(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, look: 
             // A Santa hat on his head (the pot's rim), its tip falling to the right.
             let red = Color32::from_rgb(206, 32, 44);
             let edge = Stroke::new(1.0 * u, Color32::from_rgb(140, 16, 26));
-            // In three convex pieces filled alike (their seams under a stroke of the same red), the
-            // outline drawn once around the whole: stroked piece by piece, the seams showed as dark
-            // bars across the tip.
+            // In two convex pieces filled alike (their seam under a stroke of the same red), the
+            // outline drawn once around the whole, no corner sharp: its tip a thin triangle, stroked,
+            // drew a long dark bar across the hat, far out on both sides (a stroke's corner reaches
+            // out the sharper it is).
             let seam = Stroke::new(0.6 * u, red);
-            poly(&[(-17.0, -33.0), (17.0, -33.0), (11.0, -49.0), (-5.0, -55.0)], red, seam);
-            poly(&[(-5.0, -55.0), (8.0, -56.0), (17.0, -50.0), (11.0, -49.0)], red, seam);
-            poly(&[(11.0, -49.0), (17.0, -50.0), (21.0, -43.0), (16.0, -45.0)], red, seam);
+            poly(&[(-17.0, -33.0), (17.0, -33.0), (11.0, -49.0), (8.0, -56.0), (-5.0, -55.0)], red, seam);
+            poly(&[(11.0, -49.0), (8.0, -56.0), (17.0, -50.0), (21.0, -43.0), (16.0, -45.0)], red, seam);
             let outline = [(-17.0, -33.0), (17.0, -33.0), (11.0, -49.0), (16.0, -45.0), (21.0, -43.0), (17.0, -50.0), (8.0, -56.0), (-5.0, -55.0)];
             painter.add(egui::Shape::closed_line(outline.iter().map(|&(x, y)| at(x, y)).collect(), edge));
             let fur = Color32::from_rgb(250, 250, 248);
