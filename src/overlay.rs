@@ -1877,6 +1877,7 @@ impl eframe::App for Overlay {
         // Mathéo: grabbed with the mouse (the window takes the click over him only), dragged, dropped:
         // he falls back to the foot of the screen under him.
         let mut plant_busy = false;
+        let mut held = false;
         {
             let plant = &mut self.matheo;
             let at = *plant.at.get_or_insert_with(|| Pos2::new(self.work.max.x - 160.0, self.work.max.y));
@@ -1946,7 +1947,11 @@ impl eframe::App for Overlay {
                         plant.tip = Some((Said::Shaking, Instant::now()));
                     }
                     plant.at = Some(to);
-                    plant_busy = true;
+                    // Not drawn again at once each frame: each move of the pointer draws him again
+                    // (read 60 times a second, see `run`), his lean settles at 30 frames a second
+                    // (held, drawing every screen's window as fast as it went took a core and the
+                    // graphics card).
+                    held = true;
                 }
                 (Some(_), _) => {
                     plant.grab = None;
@@ -2274,7 +2279,7 @@ impl eframe::App for Overlay {
         });
 
         let mut busy = plant_busy;
-        let mut next: f32 = 1.0;
+        let mut next: f32 = if held { 1.0 / 30.0 } else { 1.0 };
         if pet_wait <= 0.0 {
             busy = true;
         } else {
@@ -2474,8 +2479,8 @@ impl eframe::App for Overlay {
             r.expand(32.0).union(Rect::from_center_size(at - Vec2::new(0.0, MATHEO_H * 0.25), Vec2::splat(GAZE_FROM * 2.0)))
         });
         if let Ok(mut hot) = self.hot.lock() {
-            // A menu open, a name typed: everywhere.
-            *hot = if self.menu.is_some() || self.naming.is_some() { None } else { near };
+            // A menu open, a name typed, Mathéo held (the pointer may leave him behind): everywhere.
+            *hot = if self.menu.is_some() || self.naming.is_some() || self.matheo.grab.is_some() { None } else { near };
         }
         if busy {
             ctx.request_repaint();
@@ -3349,13 +3354,20 @@ fn paint_season(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, look: 
             // A Santa hat on his head (the pot's rim), its tip falling to the right.
             let red = Color32::from_rgb(206, 32, 44);
             let edge = Stroke::new(1.0 * u, Color32::from_rgb(140, 16, 26));
-            poly(&[(-17.0, -33.0), (17.0, -33.0), (8.0, -52.0), (-3.0, -56.0)], red, edge);
-            poly(&[(-3.0, -56.0), (8.0, -52.0), (19.0, -46.0)], red, edge);
+            // In three convex pieces filled alike (their seams under a stroke of the same red), the
+            // outline drawn once around the whole: stroked piece by piece, the seams showed as dark
+            // bars across the tip.
+            let seam = Stroke::new(0.6 * u, red);
+            poly(&[(-17.0, -33.0), (17.0, -33.0), (11.0, -49.0), (-5.0, -55.0)], red, seam);
+            poly(&[(-5.0, -55.0), (8.0, -56.0), (17.0, -50.0), (11.0, -49.0)], red, seam);
+            poly(&[(11.0, -49.0), (17.0, -50.0), (21.0, -43.0), (16.0, -45.0)], red, seam);
+            let outline = [(-17.0, -33.0), (17.0, -33.0), (11.0, -49.0), (16.0, -45.0), (21.0, -43.0), (17.0, -50.0), (8.0, -56.0), (-5.0, -55.0)];
+            painter.add(egui::Shape::closed_line(outline.iter().map(|&(x, y)| at(x, y)).collect(), edge));
             let fur = Color32::from_rgb(250, 250, 248);
             let soft = Stroke::new(0.8 * u, Color32::from_rgb(200, 200, 205));
             poly(&[(-19.5, -38.0), (19.5, -38.0), (20.5, -30.5), (-20.5, -30.5)], fur, soft);
-            painter.circle_filled(at(19.5, -45.0), 3.8 * u, fur);
-            painter.circle_stroke(at(19.5, -45.0), 3.8 * u, soft);
+            painter.circle_filled(at(20.5, -43.5), 3.8 * u, fur);
+            painter.circle_stroke(at(20.5, -43.5), 3.8 * u, soft);
         }
         Season::NewYear => {
             // Confetti falling, turning.
@@ -3778,9 +3790,15 @@ fn paint_sunflower_feast(painter: &egui::Painter, season: Season, up: &dyn Fn(Ve
         Season::Christmas => {
             let red = Color32::from_rgb(206, 32, 44);
             let edge = Stroke::new(0.8 * u, Color32::from_rgb(140, 16, 26));
-            poly(&[(-8.0, 13.0), (8.0, 13.0), (5.0, 22.0), (-1.0, 25.0)], red, edge);
-            // (Its three points never in a line: a flat triangle drew huge shapes over the screen.)
-            poly(&[(-1.0, 25.0), (5.0, 22.0), (12.0, 17.0)], red, edge);
+            // In three convex pieces filled alike, the outline drawn once around the whole (stroked
+            // piece by piece, the seams showed as dark bars across the tip). (No piece ever flat: a
+            // flat triangle drew huge shapes over the screen.)
+            let seam = Stroke::new(0.5 * u, red);
+            poly(&[(-8.0, 13.0), (8.0, 13.0), (5.0, 21.0), (-2.0, 24.0)], red, seam);
+            poly(&[(-2.0, 24.0), (4.0, 25.0), (9.0, 22.0), (5.0, 21.0)], red, seam);
+            poly(&[(5.0, 21.0), (9.0, 22.0), (12.0, 17.0), (9.5, 18.0)], red, seam);
+            let outline = [(-8.0, 13.0), (8.0, 13.0), (5.0, 21.0), (9.5, 18.0), (12.0, 17.0), (9.0, 22.0), (4.0, 25.0), (-2.0, 24.0)];
+            painter.add(egui::Shape::closed_line(outline.iter().map(|&(x, y)| at(x, y)).collect(), edge));
             let fur = Color32::from_rgb(250, 250, 248);
             let soft = Stroke::new(0.7 * u, Color32::from_rgb(200, 200, 205));
             poly(&[(-9.5, 11.0), (9.5, 11.0), (9.5, 15.0), (-9.5, 15.0)], fur, soft);
