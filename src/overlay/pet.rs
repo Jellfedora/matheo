@@ -264,7 +264,7 @@ const RESCUE_STAND: f32 = 62.0;
 const RESCUE_TRIES: Duration = Duration::from_secs(40);
 /// Towing him: tipping him over towards it first (seconds), then pulling (points a second, about).
 const TOW_TIP: f32 = 0.4;
-const TOW_PULL: f32 = 38.0;
+const TOW_PULL: f32 = 110.0;
 /// How far he leans, pulled (radians).
 const TOW_LEAN: f32 = 0.9;
 /// Its mouth, walking (from between its paws, facing right).
@@ -607,6 +607,10 @@ impl Pet {
     /// Another one in its place, glad (a hop and a heart).
     pub(super) fn turn(&mut self, breed: Breed) {
         self.breed = breed;
+        if breed.kind() == Kind::Cat && matches!(self.doing, Doing::Rescue { .. } | Doing::Tow { .. }) {
+            // The kitten doesn't bring Mathéo back.
+            self.give_up();
+        }
         self.pat();
     }
 
@@ -862,7 +866,7 @@ impl Pet {
                     let to = x + side * go;
                     let edge = |x: f32| (floor(Pos2::new(x, self.at.y - 1.0)).0 - x).abs() > 0.5;
                     let blocked = edge(to) || edge(self.at.x + side * go);
-                    if blocked || (home - to).abs() < 0.5 {
+                    if blocked || (home - x).abs() < 0.5 {
                         // Home (or as near as an edge lets it): proud, a heart.
                         self.towed = Some(!blocked);
                         self.tug_reach = 0.0;
@@ -1506,6 +1510,11 @@ mod tests {
             assert_eq!(pet.towed, Some(true), "from {start}, thrown to {thrown}: he is at {m:?}");
             assert!((m.x - home.x).abs() < 1.0, "{m:?}");
         }
+        // Changed for the kitten on the way: it lets go.
+        let mut pet = Pet::new(Breed::Husky, Pos2::new(300.0, 1100.0), 1.0);
+        assert!(pet.rescue(home, Pos2::new(1400.0, 1100.0), &grounds));
+        pet.turn(Breed::Ginger);
+        assert!(pet.towed == Some(false) && pet.doing == Doing::Sit);
         // The kitten watches; thrown onto another screen, his place is there now.
         let mut kitten = Pet::new(Breed::Ginger, Pos2::new(300.0, 1100.0), 1.0);
         assert!(!kitten.rescue(home, Pos2::new(1400.0, 1100.0), &grounds));
