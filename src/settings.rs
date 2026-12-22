@@ -180,18 +180,21 @@ pub(crate) enum Breed {
     Golden,
     Dalmatian,
     Beauceron,
+    Dachshund,
+    SharPei,
     Ginger,
     Siamese,
     Chartreux,
+    Bengal,
 }
 
 impl Breed {
-    pub const ALL: [Breed; 7] = [Breed::Husky, Breed::Golden, Breed::Dalmatian, Breed::Beauceron, Breed::Ginger, Breed::Siamese, Breed::Chartreux];
+    pub const ALL: [Breed; 10] = [Breed::Husky, Breed::Golden, Breed::Dalmatian, Breed::Beauceron, Breed::Dachshund, Breed::SharPei, Breed::Ginger, Breed::Siamese, Breed::Chartreux, Breed::Bengal];
 
     pub fn kind(self) -> Pet {
         match self {
-            Breed::Husky | Breed::Golden | Breed::Dalmatian | Breed::Beauceron => Pet::Dog,
-            Breed::Ginger | Breed::Siamese | Breed::Chartreux => Pet::Cat,
+            Breed::Husky | Breed::Golden | Breed::Dalmatian | Breed::Beauceron | Breed::Dachshund | Breed::SharPei => Pet::Dog,
+            Breed::Ginger | Breed::Siamese | Breed::Chartreux | Breed::Bengal => Pet::Cat,
         }
     }
 
@@ -206,12 +209,18 @@ impl Breed {
             (Breed::Dalmatian, Lang::En) => "Dalmatian puppy",
             (Breed::Beauceron, Lang::Fr) => "Chiot beauceron",
             (Breed::Beauceron, Lang::En) => "Beauceron puppy",
+            (Breed::Dachshund, Lang::Fr) => "Chiot teckel",
+            (Breed::Dachshund, Lang::En) => "Dachshund puppy",
+            (Breed::SharPei, Lang::Fr) => "Chiot shar-pei",
+            (Breed::SharPei, Lang::En) => "Shar-Pei puppy",
             (Breed::Ginger, Lang::Fr) => "Chaton roux",
             (Breed::Ginger, Lang::En) => "Ginger kitten",
             (Breed::Siamese, Lang::Fr) => "Chaton siamois",
             (Breed::Siamese, Lang::En) => "Siamese kitten",
             (Breed::Chartreux, Lang::Fr) => "Chaton chartreux",
             (Breed::Chartreux, Lang::En) => "Chartreux kitten",
+            (Breed::Bengal, Lang::Fr) => "Chaton bengal",
+            (Breed::Bengal, Lang::En) => "Bengal kitten",
         }
     }
 }

@@ -192,6 +192,13 @@ fn beside(k: usize, grounds: &[Rect]) -> Vec<Option<usize>> {
     (0..grounds.len()).filter(|&j| j != k && grounds[j].min.x - h.max.x < LEAP_FAR && h.min.x - grounds[j].max.x < LEAP_FAR).map(Some).collect()
 }
 
+/// Where it goes to see Mathéo standing at `m` from another screen: a little beside him,
+/// on the other side when he's at the screen's edge (past it, on no screen, it leapt there for ever).
+fn beside_him(m: Pos2, grounds: &[Rect]) -> Pos2 {
+    let off = ground_of(m, grounds).is_some_and(|k| m.x + 60.0 > grounds[k].max.x - EDGE);
+    m + Vec2::new(if off { -60.0 } else { 60.0 }, 0.0)
+}
+
 /// How long it goes mad with its toy (seconds), then a nap.
 const MAD_LASTS: f32 = 15.0;
 
@@ -375,7 +382,7 @@ impl Pet {
                 let far = matheo.filter(|m| ground_of(*m, grounds) != ground_of(self.at, grounds));
                 if r < 22 && let Some(m) = far {
                     match self.beside(grounds).contains(&ground_of(m, grounds)) {
-                        true => self.start(Doing::Trek(m + Vec2::new(60.0, 0.0)), TREK_LASTS),
+                        true => self.start(Doing::Trek(beside_him(m, grounds)), TREK_LASTS),
                         false => self.start(Doing::Walk, Duration::from_secs(5)),
                     }
                 } else if r < 22 && matheo.is_some_and(|m| (m.x - self.at.x).abs() > 70.0) {
@@ -472,7 +479,7 @@ impl Pet {
     pub(super) fn bite(&mut self, bite: Pos2) {
         let Doing::Tow { .. } = self.doing else { return };
         if (Instant::now() - self.since).as_secs_f32() >= TOW_TIP {
-            self.at.x = bite.x - self.face * MOUTH.x;
+            self.at.x = bite.x - self.face * (MOUTH.x + stretch(self.breed));
         }
         self.tug_reach = (bite.y - (self.at.y + MOUTH.y)).clamp(-5.0, 8.0);
     }
@@ -569,13 +576,13 @@ impl Pet {
         }
         // Its toy with it: brought there quickly, not at once.
         let dog = self.kind() == Kind::Dog;
-        let mouth = Vec2::new(self.face * 17.0, -14.0);
+        let mouth = Vec2::new(self.face * (17.0 + stretch(self.breed)), -14.0);
         let (what, t) = self.act;
         let (by, spin) = match what {
             Move::Back => (Vec2::new((t * 5.5).sin() * 9.0, -40.0 - (t * 9.0).sin().abs() * 20.0), t * 8.0),
             Move::Toss => {
                 let k = (t / what.lasts()).min(1.0);
-                (Vec2::new(self.face * 12.0, -18.0 - 105.0 * 4.0 * k * (1.0 - k)), t * 16.0)
+                (Vec2::new(self.face * (12.0 + stretch(self.breed)), -18.0 - 105.0 * 4.0 * k * (1.0 - k)), t * 16.0)
             }
             Move::Shake => (mouth + Vec2::new((t * 40.0).sin() * 6.0, (t * 31.0).sin() * 2.5), (t * 40.0).sin() * 0.7),
             _ if dog => (mouth, (t * 20.0).sin() * 0.2),
@@ -647,7 +654,7 @@ impl Pet {
 
     /// The screens it's drawn on: those this touches (going from one to the next, both).
     pub(super) fn reach(&self) -> Rect {
-        Rect::from_min_max(self.at + Vec2::new(-32.0, -48.0), self.at + Vec2::new(32.0, -1.0))
+        Rect::from_min_max(self.at + Vec2::new(-32.0 - stretch(self.breed), -48.0), self.at + Vec2::new(32.0 + stretch(self.breed), -1.0))
     }
 
     /// Clicked: a hop and a heart; asleep, it wakes up, sitting.
@@ -661,7 +668,7 @@ impl Pet {
 
     /// Where a click pats it (screen points).
     pub(super) fn rect(&self) -> Rect {
-        Rect::from_center_size(self.at - Vec2::new(0.0, 22.0), Vec2::new(56.0, 50.0))
+        Rect::from_center_size(self.at - Vec2::new(0.0, 22.0), Vec2::new(56.0 + 2.0 * stretch(self.breed), 50.0))
     }
 
     /// A step `dt` seconds on: walking along `floor` (as `matheo_floor` gives it: where it may stand
@@ -772,6 +779,11 @@ impl Pet {
                     // On another screen: walking to where it's the nearest, then a leap; on it: up to
                     // there, then a rest.
                     let goal = ground_of(to, grounds);
+                    if goal.is_none() {
+                        // On no screen (one unplugged meanwhile): it stays here.
+                        self.start(Doing::Sit, Duration::from_secs(3));
+                        return 0.12;
+                    }
                     let far = goal != ground_of(self.at, grounds);
                     let land = goal.map_or(to.x, |k| if far { self.at.x.clamp(grounds[k].min.x + EDGE, (grounds[k].max.x - EDGE).max(grounds[k].min.x + EDGE)) } else { to.x });
                     let gap = (land - self.at.x).abs();
@@ -794,7 +806,7 @@ impl Pet {
                 }
                 if self.doing == Doing::Visit {
                     match matheo {
-                        Some(m) if (m.x - self.at.x).abs() > 44.0 => self.face = (m.x - self.at.x).signum(),
+                        Some(m) if (m.x - self.at.x).abs() > 44.0 + stretch(self.breed) => self.face = (m.x - self.at.x).signum(),
                         // There: sitting beside him, looking at him.
                         Some(m) => {
                             self.face = (m.x - self.at.x).signum();
@@ -807,7 +819,10 @@ impl Pet {
                 }
                 let x = self.at.x + self.face * self.speed() * pace * dt;
                 let (stand, ground) = floor(Pos2::new(x, self.at.y - 1.0));
-                if (stand - x).abs() > 0.5 {
+                // Strolling, the dachshund turns back before its long nose is off the screen.
+                let nose = x + self.face * stretch(self.breed);
+                let out = self.doing == Doing::Walk && (floor(Pos2::new(nose, self.at.y - 1.0)).0 - nose).abs() > 0.5;
+                if (stand - x).abs() > 0.5 || out {
                     // An edge: back the other way.
                     self.face = -self.face;
                     if matches!(self.doing, Doing::Trek(_) | Doing::Fetch) {
@@ -833,7 +848,7 @@ impl Pet {
                 let to = if here == ground_of(m, grounds) {
                     // Beside him on his place's side, its mouth at his leaf.
                     let side = if home > m.x { 1.0 } else { -1.0 };
-                    let to = m.x + side * RESCUE_STAND;
+                    let to = m.x + side * (RESCUE_STAND + stretch(self.breed));
                     if (to - self.at.x).abs() < 3.0 {
                         self.face = -side;
                         self.start(Doing::Tow { home, side, x: m.x }, Duration::from_secs(600));
@@ -899,7 +914,7 @@ impl Pet {
         }
         if now >= self.until && self.doing == Doing::Mess {
             // Left behind it; off it goes, as if nothing had happened.
-            self.left = Some(self.at - Vec2::new(self.face * 14.0, 0.0));
+            self.left = Some(self.at - Vec2::new(self.face * (14.0 + stretch(self.breed)), 0.0));
             self.start(Doing::Walk, Duration::from_secs(3));
         } else if now >= self.until {
             self.next(matheo, grounds, toy.as_deref());
@@ -938,7 +953,7 @@ impl Pet {
         if let Some(sunk) = self.sunk() {
             // Its hole, and what is out of it.
             let open = smooth(t / 0.15) * smooth((BURROW_LASTS.as_secs_f32() - t) / 0.15);
-            painter.add(egui::Shape::ellipse_filled(foot, Vec2::new(21.0, 4.0) * open, Color32::from_rgba_unmultiplied(38, 26, 20, 210)));
+            painter.add(egui::Shape::ellipse_filled(foot, Vec2::new(21.0 + stretch(self.breed), 4.0) * open, Color32::from_rgba_unmultiplied(38, 26, 20, 210)));
             let out = painter.with_clip_rect(painter.clip_rect().intersect(Rect::everything_above(foot.y + 1.5)));
             paint_pet(&out, self.breed, foot + Vec2::new(0.0, sunk), self.face, pose, 0.0, glad, now);
             return;
@@ -948,13 +963,13 @@ impl Pet {
             paint_pet_turned(painter, self.breed, foot + Vec2::new(aside, 0.0), self.face, pose, high, joy, now, turn);
         } else if let Pose::Run(phase) = pose {
             // Off the floor stretched out, rocking from its back legs to its front ones.
-            paint_pet_turned(painter, self.breed, foot, self.face, pose, phase.sin().max(0.0) * 7.0, false, now, -phase.cos() * 0.13);
+            paint_pet_turned(painter, self.breed, foot, self.face, pose, phase.sin().max(0.0) * 7.0, false, now, -phase.cos() * if stretch(self.breed) > 0.0 { 0.06 } else { 0.13 });
         } else {
             paint_pet(painter, self.breed, foot + Vec2::new(shake, 0.0), self.face, pose, hop, glad, now);
         }
         if let Some(p) = pat {
             let k = p / 1.4;
-            let c = foot + Vec2::new(self.face * 14.0, -44.0 - 26.0 * k);
+            let c = foot + Vec2::new(self.face * (14.0 + stretch(self.breed)), -44.0 - 26.0 * k);
             heart(painter, c, 5.0 + 2.0 * (1.0 - k), Color32::from_rgb(232, 70, 96).gamma_multiply(1.0 - k * k));
         }
         if let Some(name) = tag {
@@ -967,7 +982,7 @@ impl Pet {
             // Z's rising from its head, one after another.
             for k in 0..2 {
                 let z = ((now as f32 + k as f32 * 1.1) % 2.2) / 2.2;
-                let c = foot + Vec2::new(self.face * (16.0 + 8.0 * z), -20.0 - 18.0 * z);
+                let c = foot + Vec2::new(self.face * (16.0 + stretch(self.breed) + 8.0 * z), -20.0 - 18.0 * z);
                 painter.text(c, egui::Align2::CENTER_CENTER, "z", FontId::proportional(9.0 + 5.0 * z), Color32::from_rgb(90, 110, 150).gamma_multiply(1.0 - z));
             }
         }
@@ -1106,12 +1121,19 @@ struct Coat {
     tip: Color32,
 }
 
+/// How much longer than the others it is, on each side of its middle (points): the dachshund, far too
+/// long on purpose.
+fn stretch(breed: Breed) -> f32 {
+    if breed == Breed::Dachshund { 24.0 } else { 0.0 }
+}
+
 fn coat(breed: Breed) -> Coat {
     let c = Color32::from_rgb;
     match breed {
+        // Black and white, brown eyes.
         Breed::Husky => {
-            let (fur, dark, light) = (c(130, 138, 152), c(92, 98, 112), c(244, 245, 248));
-            Coat { fur, dark, light, eye: c(86, 166, 230), far: dark, leg: fur, paw: light, ear: fur, tail: fur, tip: light }
+            let (fur, dark, light) = (c(50, 50, 58), c(32, 32, 38), c(244, 245, 248));
+            Coat { fur, dark, light, eye: c(142, 86, 44), far: dark, leg: fur, paw: light, ear: fur, tail: fur, tip: light }
         }
         Breed::Golden => {
             let (fur, dark, light) = (c(234, 186, 108), c(204, 146, 70), c(252, 230, 186));
@@ -1126,6 +1148,14 @@ fn coat(breed: Breed) -> Coat {
             let (fur, dark, light) = (c(66, 64, 74), c(44, 43, 51), c(212, 138, 76));
             Coat { fur, dark, light, eye: c(190, 122, 62), far: dark, leg: fur, paw: light, ear: dark, tail: fur, tip: fur }
         }
+        Breed::Dachshund => {
+            let (fur, dark, light) = (c(172, 96, 52), c(122, 62, 36), c(222, 156, 100));
+            Coat { fur, dark, light, eye: c(110, 66, 36), far: dark, leg: fur, paw: light, ear: dark, tail: fur, tip: fur }
+        }
+        Breed::SharPei => {
+            let (fur, dark, light) = (c(224, 182, 128), c(190, 142, 90), c(196, 146, 98));
+            Coat { fur, dark, light, eye: c(110, 72, 44), far: c(188, 142, 92), leg: fur, paw: light, ear: c(158, 108, 64), tail: fur, tip: fur }
+        }
         Breed::Ginger => {
             let (fur, dark, light) = (c(238, 152, 70), c(198, 106, 42), c(253, 232, 200));
             Coat { fur, dark, light, eye: c(120, 192, 92), far: c(214, 128, 56), leg: fur, paw: light, ear: fur, tail: fur, tip: fur }
@@ -1137,6 +1167,10 @@ fn coat(breed: Breed) -> Coat {
         Breed::Chartreux => {
             let (fur, dark, light) = (c(128, 140, 162), c(100, 110, 132), c(164, 175, 196));
             Coat { fur, dark, light, eye: c(244, 172, 56), far: dark, leg: fur, paw: light, ear: fur, tail: fur, tip: fur }
+        }
+        Breed::Bengal => {
+            let (fur, dark, light) = (c(224, 172, 108), c(46, 32, 26), c(248, 226, 188));
+            Coat { fur, dark, light, eye: c(142, 196, 84), far: c(188, 136, 80), leg: fur, paw: c(236, 190, 130), ear: fur, tail: fur, tip: dark }
         }
     }
 }
@@ -1153,6 +1187,7 @@ pub(super) fn paint_pet(painter: &egui::Painter, breed: Breed, foot: Pos2, face:
 #[allow(clippy::too_many_arguments)]
 fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32, pose: Pose, hop: f32, glad: bool, now: f64, turn: f32) {
     let dog = breed.kind() == Kind::Dog;
+    let long = stretch(breed);
     let Coat { fur, dark, light, eye, far, leg: limb, paw, ear, tail, tip } = coat(breed);
     let (sin, cos) = (turn * face).sin_cos();
     let rot = |v: Vec2| Vec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos);
@@ -1189,10 +1224,27 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
             }
         }
     };
+    // The bengal's rosettes (x, y, size): black rings, brown at their heart.
+    let rosettes = |of: &[(f32, f32, f32)]| {
+        if breed == Breed::Bengal {
+            for &(x, y, r) in of {
+                oval(x, y, r, r * 0.8, dark);
+                oval(x + r * 0.12, y + r * 0.1, r * 0.58, r * 0.45, Color32::from_rgb(166, 102, 54));
+            }
+        }
+    };
+    // And the rings on its tail, its tip dark.
+    let rings = |of: &[(f32, f32)]| {
+        if breed == Breed::Bengal {
+            for &(x, y) in of {
+                painter.circle_filled(at(x, y), 2.3, tip);
+            }
+        }
+    };
     let pink = Color32::from_rgb(240, 160, 170);
     let ink = Color32::from_rgb(40, 40, 48);
     // Its shadow, smaller off the floor.
-    painter.add(egui::Shape::ellipse_filled(foot, Vec2::new(15.0, 3.0) * (1.0 - hop / 40.0).max(0.4), Color32::from_black_alpha(50)));
+    painter.add(egui::Shape::ellipse_filled(foot, Vec2::new(15.0 + long, 3.0) * (1.0 - hop / 40.0).max(0.4), Color32::from_black_alpha(50)));
     let wag = (now as f32 * if dog { 11.0 } else { 3.0 }).sin();
     let sleeping = pose == Pose::Sleep;
     let blush = Color32::from_rgba_unmultiplied(244, 130, 150, 110);
@@ -1200,7 +1252,23 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
     // little nose, pink cheeks.
     let head = |hx: f32, hy: f32| {
         let h = |x: f32, y: f32| (hx + x, hy + y);
-        if dog && breed != Breed::Husky {
+        if breed == Breed::SharPei {
+            // Tiny folded ears, folds all over its forehead, a big padded muzzle.
+            oval(hx, hy, 12.6, 11.2, fur);
+            tri(h(-11.4, -6.8), h(-4.6, -11.2), h(-9.6, -1.6), ear);
+            tri(h(5.0, -11.2), h(11.4, -7.0), h(10.2, -2.4), ear);
+            for (y, w) in [(-7.6f32, 3.2f32), (-4.6, 4.4)] {
+                curve(&[(hx + 0.8 - w, hy + y + 0.6), (hx + 0.8, hy + y - 1.6), (hx + 0.8 + w, hy + y + 0.4)], 1.0, dark);
+            }
+            // Its cheek's folds, hanging.
+            curve(&[(hx - 8.6, hy + 1.5), (hx - 9.0, hy + 6.0), (hx - 4.0, hy + 9.0)], 1.0, dark);
+            curve(&[(hx - 4.6, hy + 4.0), (hx - 5.4, hy + 7.5), (hx - 1.2, hy + 9.6)], 1.0, dark);
+            oval(hx + 5.6, hy + 6.0, 7.6, 5.0, Color32::from_rgb(164, 116, 72));
+            oval(hx + 5.8, hy + 5.6, 7.4, 4.8, light);
+            oval(hx + 8.6, hy + 2.6, 2.7, 1.7, ink);
+            curve(&[(hx + 2.0, hy + 8.4), (hx + 5.0, hy + 6.4), (hx + 8.6, hy + 7.4)], 1.0, ink);
+            curve(&[(hx + 8.6, hy + 7.4), (hx + 10.6, hy + 6.6), (hx + 11.8, hy + 8.0)], 1.0, ink);
+        } else if dog && breed != Breed::Husky {
             // Soft ears hanging down: the far one behind its head, the near one over it.
             let flap = |x: f32, y: f32, rx: f32, ry: f32, lean: f32| {
                 let (sin, cos) = lean.sin_cos();
@@ -1230,6 +1298,11 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                     curve(&[(hx + 5.4, hy + 7.4), (hx + 5.4 + side * 1.2, hy + 9.0), (hx + 5.4 + side * 2.4, hy + 7.0)], 0.8, ink);
                 }
                 oval(hx + 5.4, hy + 4.5, 2.1, 1.4, ink);
+            } else if breed == Breed::Dachshund {
+                // Its muzzle's long too.
+                oval(hx + 7.6, hy + 5.6, 9.2, 3.6, light);
+                oval(hx + 16.0, hy + 3.8, 2.0, 1.6, ink);
+                painter.line_segment([at(hx + 14.4, hy + 7.0), at(hx + 9.0, hy + 7.2)], Stroke::new(1.0, ink));
             } else {
                 oval(hx + 4.8, hy + 5.6, 5.4, 3.6, light);
                 oval(hx + 8.4, hy + 4.2, 2.0, 1.5, ink);
@@ -1242,6 +1315,8 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
             }
             if dalmatian {
                 flap(-11.0, -2.5, 3.5, 7.0, 0.5);
+            } else if breed == Breed::Dachshund {
+                flap(-9.0, 1.5, 4.2, 9.6, 0.2);
             } else {
                 flap(-10.0, -0.5, 3.8, 7.8, 0.3);
             }
@@ -1270,11 +1345,16 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
             tri(h(-8.5, -4.5), h(e1.0 + 0.8, e1.1 + 4.0), h(-3.5, -8.5), pink);
             tri(h(3.5, -9.0), h(e2.0 - 0.6, e2.1 + 4.0), h(8.5, -4.5), pink);
             oval(hx, hy, 11.5, 10.5, fur);
-            if breed == Breed::Ginger {
+            if matches!(breed, Breed::Ginger | Breed::Bengal) {
                 for k in 0..3 {
                     let x = -2.5 + k as f32 * 2.5;
                     painter.line_segment([at(hx + x, hy - 10.0), at(hx + x * 0.8, hy - 6.5)], Stroke::new(1.3, dark));
                 }
+            }
+            if breed == Breed::Bengal {
+                // Its cheeks' stripes, from the corner of its eyes.
+                painter.line_segment([at(hx - 10.6, hy + 0.4), at(hx - 7.2, hy + 1.6)], Stroke::new(1.3, dark));
+                painter.line_segment([at(hx - 10.2, hy + 3.8), at(hx - 7.6, hy + 4.0)], Stroke::new(1.3, dark));
             }
             if breed == Breed::Siamese {
                 // Its dark mask, softly edged.
@@ -1295,7 +1375,16 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
         // Closed, light on a dark face.
         let lid = if matches!(breed, Breed::Beauceron | Breed::Siamese) { Color32::from_rgb(246, 226, 200) } else { ink };
         // The dalmatian's all black, on each side of its nose.
-        let (r, eye, eyes) = if breed == Breed::Dalmatian { (2.9, ink, [(-2.6, 0.3), (7.0, 0.0)]) } else { (r, eye, [(-3.0, 0.8), (4.2, 0.5)]) };
+        let (r, eye, eyes) = if breed == Breed::Dalmatian {
+            (2.9, ink, [(-2.6, 0.3), (7.0, 0.0)])
+        } else if breed == Breed::SharPei {
+            // Small, sunk in its folds.
+            (2.5, eye, [(-3.2, 0.2), (5.0, -0.6)])
+        } else if breed == Breed::Dachshund {
+            // All black, level, well apart above its muzzle: ringed and close together, it squinted.
+            (2.8, ink, [(-3.4, -1.0), (4.6, -1.0)])
+        } else { (r, eye, [(-3.0, 0.8), (4.2, 0.5)])
+        };
         for (x, y) in eyes {
             let c = at(hx + x, hy + y);
             if sleeping {
@@ -1316,7 +1405,32 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
     let leg = |x: f32, swing: f32, color: Color32, paw: Color32| {
         let toe = (x + swing * 3.5, -1.5);
         painter.line_segment([at(x, -8.0), at(toe.0, toe.1)], Stroke::new(if dog { 5.4 } else { 4.8 }, color));
+        if breed == Breed::Bengal {
+            // Its black bands.
+            for k in [0.35f32, 0.7] {
+                let (x, y) = (x + (toe.0 - x) * k, -8.0 + 6.5 * k);
+                painter.line_segment([at(x - 2.2, y + 0.4), at(x + 1.6, y - 0.4)], Stroke::new(1.2, dark));
+            }
+        }
         oval(toe.0 + 0.6, toe.1, 3.1, 2.1, paw);
+    };
+    // The shar-pei's folds on its body: arcs, one behind the other.
+    let folds = |of: &[(f32, f32, f32)]| {
+        if breed == Breed::SharPei {
+            for &(x, y, tall) in of {
+                curve(&[(x + 1.2, y - tall), (x - 1.8, y), (x + 1.7, y + tall)], 1.4, Color32::from_rgb(238, 204, 156));
+                curve(&[(x, y - tall), (x - 3.0, y), (x + 0.5, y + tall)], 1.0, dark);
+            }
+        }
+    };
+    // The dachshund's endless body, from its rump to its chest, its middle at `mid` (its height).
+    let sausage = |rump: (f32, f32), mid: f32, chest: (f32, f32)| {
+        oval(rump.0, rump.1, 7.6, 6.4, fur);
+        oval(chest.0, chest.1, 7.8, 7.0, fur);
+        // The curve goes halfway to its middle point.
+        let bend = |by: f32| (0.0, 2.0 * mid - (rump.1 + chest.1) / 2.0 + by);
+        curve(&[rump, bend(0.0), chest], 12.4, fur);
+        curve(&[(rump.0 + 3.0, rump.1 + 4.0), bend(4.0), (chest.0, chest.1 + 4.0)], 3.6, light);
     };
     match pose {
         Pose::Walk(_) | Pose::Jump | Pose::Run(_) | Pose::Tug(..) => {
@@ -1327,18 +1441,34 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                 _ => (0.0, 1.0),
             };
             // Its legs, the far ones darker; a trot (diagonal pairs together); tucked in the air.
-            leg(-6.0 + tuck * 2.0, s - tuck, far, far);
-            leg(7.5 - tuck * 2.0, -s + tuck, far, far);
+            leg(-6.0 - long + tuck * 2.0, s - tuck, far, far);
+            leg(7.5 + long - tuck * 2.0, -s + tuck, far, far);
             // Its little tail: a fluffy curl (the dog's, wagging), up and swaying (the cat's).
-            if dog {
+            if long > 0.0 {
+                // Thin and straight, up in the air.
+                curve(&[(-6.0 - long, -10.0), (-14.0 - long, -11.0), (-19.0 - long, -20.0 + wag * 2.5)], 3.2, tail);
+            } else if dog {
                 curve(&[(-9.0, -12.0), (-17.0, -18.0 + wag * 2.0), (-11.0, -22.0 + wag * 1.5)], 5.6, tail);
                 painter.circle_filled(at(-11.0, -22.0 + wag * 1.5), 2.8, tip);
             } else {
                 curve(&[(-8.0, -11.0), (-16.0, -16.0), (-14.0 + wag * 1.5, -26.0)], 4.6, tail);
+                rings(&[(-12.4, -15.2), (-13.9, -20.2 + wag * 0.2), (-14.0 + wag * 1.5, -26.0)]);
             }
             // A round little body.
-            oval(0.0, -11.0, if dog { 11.5 } else { 10.5 }, 7.5, fur);
-            oval(1.0, -8.5, if dog { 8.5 } else { 7.5 }, 3.8, light);
+            if long > 0.0 {
+                // Its middle sags and sways a little after its steps; arched off the floor.
+                let mid = match pose {
+                    Pose::Run(phase) => -10.0 - 3.5 * phase.sin(),
+                    Pose::Jump => -14.0,
+                    _ => -8.2 + s * 1.2,
+                };
+                sausage((-3.0 - long, -9.5), mid, (3.0 + long, -10.5));
+            } else {
+                oval(0.0, -11.0, if dog { 11.5 } else { 10.5 }, 7.5, fur);
+                oval(1.0, -8.5, if dog { 8.5 } else { 7.5 }, 3.8, light);
+            }
+            folds(&[(-6.0, -13.0, 2.8), (-1.0, -13.2, 3.6)]);
+            rosettes(&[(-6.8, -12.5, 2.1), (-2.6, -15.2, 2.1), (-2.4, -10.8, 1.8), (1.8, -13.0, 2.0)]);
             spots(&[(-6.5, -13.5, 1.9), (-1.5, -16.0, 1.6), (-3.0, -11.0, 1.2), (3.5, -12.5, 1.5)]);
             if breed == Breed::Husky {
                 oval(-1.5, -15.5, 7.5, 2.6, dark);
@@ -1347,32 +1477,53 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                     painter.line_segment([at(x, -17.5), at(x + 1.0, -13.5)], Stroke::new(1.6, dark));
                 }
             }
-            leg(-8.5 + tuck * 2.0, -s - tuck, limb, paw);
-            leg(5.0 - tuck * 2.0, s + tuck, limb, paw);
+            leg(-8.5 - long + tuck * 2.0, -s - tuck, limb, paw);
+            leg(5.0 + long - tuck * 2.0, s + tuck, limb, paw);
             let reach = if let Pose::Tug(_, reach) = pose { reach } else { 0.0 };
-            head(9.5, -23.0 + reach);
+            head(9.5 + long, -23.0 + reach);
         }
         Pose::Sit => {
             // Its tail along the floor, its tip moving.
-            if dog {
+            if long > 0.0 {
+                curve(&[(-6.0 - long, -3.0), (-15.0 - long, -1.5), (-19.0 - long, -7.0 + wag * 2.5)], 3.2, tail);
+            } else if dog {
                 curve(&[(-8.0, -3.0), (-16.0, -2.0), (-15.0, -8.0 + wag * 2.5)], 5.6, tail);
                 painter.circle_filled(at(-15.0, -8.0 + wag * 2.5), 2.8, tip);
             } else {
                 curve(&[(-7.0, -3.0), (-15.0, -2.0), (-15.0 + wag * 2.0, -12.0)], 4.6, tail);
+                rings(&[(-11.0, -3.4), (-14.0 + wag, -6.7), (-15.0 + wag * 2.0, -12.0)]);
             }
-            oval(-3.5, -6.5, 8.0, 6.5, fur);
-            oval(0.0, -13.0, 8.5, 9.5, fur);
-            oval(3.0, -11.5, 4.5, 6.5, light);
+            if long > 0.0 {
+                // Its rump on the floor, far behind its front.
+                sausage((-long, -6.5), -9.0, (long + 1.0, -14.0));
+            } else {
+                oval(-3.5, -6.5, 8.0, 6.5, fur);
+                oval(0.0, -13.0, 8.5, 9.5, fur);
+                oval(3.0, -11.5, 4.5, 6.5, light);
+            }
+            folds(&[(-6.4, -7.0, 3.0), (-3.0, -11.5, 3.6)]);
+            rosettes(&[(-7.6, -7.0, 2.2), (-3.4, -5.0, 2.0), (-4.8, -11.0, 2.1), (-2.2, -14.6, 1.8)]);
             spots(&[(-7.5, -6.5, 2.0), (-4.5, -11.5, 1.6), (-3.0, -4.5, 1.2)]);
-            for x in [2.0f32, 6.5] {
+            for x in [2.0 + long, 6.5 + long] {
                 painter.line_segment([at(x, -10.0), at(x, -2.0)], Stroke::new(if dog { 5.4 } else { 4.8 }, limb));
+                if breed == Breed::Bengal {
+                    for y in [-7.6f32, -4.8] {
+                        painter.line_segment([at(x - 2.2, y + 0.4), at(x + 1.6, y - 0.4)], Stroke::new(1.2, dark));
+                    }
+                }
                 oval(x + 0.6, -1.5, 3.1, 2.1, paw);
             }
-            oval(-0.5, -1.6, 4.0, 2.0, paw);
-            head(4.5, -27.0);
+            oval(-0.5 - long, -1.6, 4.0, 2.0, paw);
+            head(4.5 + long, -27.0);
         }
         Pose::Sleep => {
-            oval(0.0, -6.5, 13.5, 6.5, fur);
+            if long > 0.0 {
+                sausage((-5.0 - long, -6.0), -6.0, (4.0 + long, -6.5));
+            } else {
+                oval(0.0, -6.5, 13.5, 6.5, fur);
+            }
+            folds(&[(-8.0, -7.4, 2.8), (-3.4, -7.8, 3.4)]);
+            rosettes(&[(-9.0, -6.2, 2.1), (-5.0, -9.6, 2.1), (-3.6, -5.2, 2.0), (-0.6, -9.4, 1.8)]);
             spots(&[(-8.0, -7.0, 2.0), (-3.5, -10.0, 1.6), (-3.5, -5.0, 1.3)]);
             if breed == Breed::Husky {
                 oval(-2.0, -9.5, 8.0, 2.6, dark);
@@ -1382,13 +1533,19 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                 }
             }
             // Its tail around its front, its head on its paws; breathing slowly.
-            curve(&[(-13.0, -4.0), (-3.0, 3.0), (10.0, -1.5)], if dog { 5.6 } else { 4.6 }, tail);
-            if dog {
+            if long > 0.0 {
+                // Too far from its nose: just lying behind it.
+                curve(&[(-10.0 - long, -4.0), (-16.0 - long, 0.0), (-21.0 - long, -2.0)], 3.2, tail);
+            } else {
+                curve(&[(-13.0, -4.0), (-3.0, 3.0), (10.0, -1.5)], if dog { 5.6 } else { 4.6 }, tail);
+                rings(&[(-6.0, -0.8), (1.5, 0.0), (10.0, -1.5)]);
+            }
+            if dog && long == 0.0 {
                 painter.circle_filled(at(10.0, -1.5), 2.8, tip);
             }
-            oval(11.0, -2.0, 4.5, 2.2, paw);
+            oval(11.0 + long, -2.0, 4.5, 2.2, paw);
             let breathe = ((now as f32) * 1.6).sin() * 0.6;
-            head(9.5, -10.5 - breathe);
+            head(9.5 + long, -10.5 - breathe);
         }
     }
 }
@@ -1399,7 +1556,7 @@ pub(super) fn paint_pet_gallery(painter: &egui::Painter, area: Rect, now: f64) {
     let step = 90.0;
     let left = area.min.x + 90.0;
     let y = area.min.y + 130.0;
-    painter.rect_filled(Rect::from_min_max(Pos2::new(left - step / 2.0, y - 80.0), Pos2::new(left + step * 10.5, y + 220.0)), 14.0, Color32::from_rgba_unmultiplied(30, 32, 40, 200));
+    painter.rect_filled(Rect::from_min_max(Pos2::new(left - step / 2.0, y - 80.0), Pos2::new(left + step * 10.5, y + 380.0)), 14.0, Color32::from_rgba_unmultiplied(30, 32, 40, 200));
     let poses = [(Pose::Walk(now as f32 * 8.0), false), (Pose::Sit, false), (Pose::Sit, true), (Pose::Sleep, false), (Pose::Jump, false)];
     for breed in Breed::ALL {
         let block = usize::from(breed.kind() == Kind::Cat);
@@ -1410,8 +1567,8 @@ pub(super) fn paint_pet_gallery(painter: &egui::Painter, area: Rect, now: f64) {
         }
     }
     // On its back, in the middle of a somersault, on the prowl.
-    for (k, breed) in [Breed::Ginger, Breed::Siamese, Breed::Beauceron, Breed::Dalmatian].into_iter().enumerate() {
-        let foot = |j: usize| Pos2::new(left + step * (5.0 + (k * 3 + j) as f32 * 0.55), y + 212.0);
+    for (k, breed) in [Breed::Ginger, Breed::SharPei, Breed::Dachshund].into_iter().enumerate() {
+        let foot = |j: usize| Pos2::new(left + step * (5.2 + (k * 3 + j) as f32 * 0.6), y + 352.0);
         paint_pet_turned(painter, breed, foot(0), 1.0, Pose::Walk(now as f32 * 24.0), 0.0, true, now, std::f32::consts::PI);
         paint_pet_turned(painter, breed, foot(1), 1.0, Pose::Jump, 10.0, false, now, -std::f32::consts::FRAC_PI_2);
         paint_pet_turned(painter, breed, foot(2), 1.0, Pose::Walk(0.0), 0.0, false, now, 0.1);
@@ -1447,11 +1604,26 @@ mod tests {
     }
 
     #[test]
+    fn it_stops_beside_him_at_the_edge() {
+        // Mathéo at the very right of the lower screen, the upper one wider: beside him is on no screen.
+        let grounds = [Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1710.0, 1107.0)), Rect::from_min_max(Pos2::new(-121.0, -1080.0), Pos2::new(1799.0, 0.0))];
+        let m = Pos2::new(1679.0, 1107.0);
+        let start = Pos2::new(1500.0, 0.0);
+        let at = trekked(&grounds, start, super::beside_him(m, &grounds));
+        assert_eq!(ground_of(at - super::Vec2::new(0.0, 1.0), &grounds), Some(0), "{at:?}");
+        // Even sent nowhere, it doesn't leap for ever.
+        let mut pet = Pet::new(Breed::Dachshund, start, 1.0);
+        pet.start(Doing::Trek(Pos2::new(1739.0, 1107.0)), Duration::from_secs(600));
+        pet.step(0.05, &|p| super::matheo_floor(p, &grounds, None), &grounds, None, None);
+        assert_eq!(pet.doing, Doing::Sit);
+    }
+
+    #[test]
     fn it_goes_mad_with_its_toy_then_naps() {
         use super::{Move, Vec2};
         let grounds = [Rect::from_min_max(Pos2::new(0.0, 37.0), Pos2::new(1700.0, 1100.0))];
         let floor = |p: Pos2| super::matheo_floor(p, &grounds, None);
-        for breed in [Breed::Dalmatian, Breed::Siamese] {
+        for breed in [Breed::Dalmatian, Breed::Dachshund, Breed::Siamese] {
             // In the middle, and at the very edge of the screen.
             for x in [800.0, 1660.0] {
                 let mut pet = Pet::new(breed, Pos2::new(x, 1100.0), 1.0);
