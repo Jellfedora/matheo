@@ -7,7 +7,6 @@
 //! at each frame, and set again only when they differ (once more after Windows, changing the
 //! window's scale on the way, resized it).
 
-use std::sync::Mutex;
 
 use egui::{Pos2, Rect};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
@@ -81,9 +80,6 @@ fn window(title: &str) -> Option<HWND> {
     search.found
 }
 
-/// Times a window was put back, said in the journal (not more: a loop would fill it).
-static TOLD: Mutex<u32> = Mutex::new(0);
-
 /// The window titled `title` over `screen` (points, as `os::screens` gives it): its pixels set when
 /// they differ from the screen's.
 pub(crate) fn put(title: &str, screen: Rect) {
@@ -99,15 +95,6 @@ pub(crate) fn put(title: &str, screen: Rect) {
         }
         if (now.left, now.top, now.right, now.bottom) == (px.left, px.top, px.right, px.bottom) {
             return;
-        }
-        if let Ok(mut told) = TOLD.lock()
-            && *told < 100
-        {
-            *told += 1;
-            crate::log::line(&format!(
-                "« {title} » remise sur son écran : ({}, {}) – ({}, {}) → ({}, {}) – ({}, {}) pixels",
-                now.left, now.top, now.right, now.bottom, px.left, px.top, px.right, px.bottom
-            ));
         }
         SetWindowPos(w, std::ptr::null_mut(), px.left, px.top, px.right - px.left, px.bottom - px.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }

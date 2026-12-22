@@ -170,6 +170,7 @@ enum Doing {
 }
 
 /// His gift: a husky puppy or a kitten, strolling along the foot of the screens.
+#[derive(Clone)]
 pub(super) struct Pet {
     kind: Kind,
     /// Between its paws, on the floor (screen points).

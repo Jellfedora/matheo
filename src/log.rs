@@ -1,5 +1,5 @@
-//! Mathéo's journal: `matheo.log` beside his settings, what happened at start (the system, the
-//! graphics card, the screens, an error) and his windows' changes, to know why he doesn't show on a
+//! Mathéo's journal: `matheo.log` beside his settings, his version and system at start, then his
+//! errors only (a panic, a stop on an error, nothing to show on), to know why he doesn't show on a
 //! computer we can't see. Started again at each start and past 1 MB (the previous kept as
 //! `matheo.old.log`): 2 MB at most.
 

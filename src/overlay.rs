@@ -66,10 +66,6 @@ struct Overlay {
     naming: Option<Naming>,
     /// Asking how you are: his bubble and its thumbs up and down, as last drawn (screen points).
     mood: Option<[Rect; 3]>,
-    /// What the journal last said of the windows (said again when it changes).
-    logged: String,
-    /// His bubble last told in the journal.
-    said_logged: Option<Said>,
     /// Windows: frames left to clear what stays behind the drawing (see `glass`), after a change
     /// that may have made it white.
     glass: u8,
@@ -95,6 +91,9 @@ struct Overlay {
     /// Debug builds: the tour of everything he does (see `TOUR`): its step (none: about to start)
     /// and since when.
     tour: Option<(Option<usize>, Instant)>,
+    /// What the screens' windows draw, and what each drew (see `Scene`).
+    scene: Arc<Mutex<Scene>>,
+    drawn: Arc<Mutex<std::collections::HashMap<usize, Drawn>>>,
 }
 
 /// How near the pointer comes for his eyes to follow it (points from his face).
@@ -107,6 +106,8 @@ struct Other {
     frames: u32,
     /// When something last went along its screen.
     needed: Instant,
+    /// Something drawn in it last (drawn again once more when it goes, to clear it).
+    full: bool,
 }
 
 /// Mathéo where he stands (his pot's foot, screen points), falling, or held.
@@ -886,7 +887,9 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
                         let w = (f * std::f32::consts::PI).sin() * 9.0 * u;
                         mid + dir * f * (len * 0.6) * u + side * w
                     })
-                    .chain((0..=12).rev().map(|i| {
+                    // Back down the other side, the tip and the base not again: sin(π) is not quite 0,
+                    // and a tip given twice, a hair apart the wrong way round, drew a long spike.
+                    .chain((1..12).rev().map(|i| {
                         let f = i as f32 / 12.0;
                         let w = (f * std::f32::consts::PI).sin() * 9.0 * u;
                         mid + dir * f * (len * 0.6) * u - side * w
@@ -1384,15 +1387,10 @@ pub(crate) fn run(mut settings: Settings) {
         settings.seen = Some(crate::update::VERSION.to_owned());
         settings.save();
     }
-    crate::log::line(&format!("écrans {:?}, souris {:?}, fenêtre sur {start:?}", os::screens(), os::mouse().at));
     let result = eframe::run_native(
         "matheo",
         options,
         Box::new(move |cc| {
-            if let Some(render) = &cc.wgpu_render_state {
-                let info = render.adapter.get_info();
-                crate::log::line(&format!("carte graphique : {} ({:?}, {:?}, pilote {} {})", info.name, info.backend, info.device_type, info.driver, info.driver_info));
-            }
             os::tune(cc);
             if let Ok(mut slot) = ctx_slot.lock() {
                 *slot = Some(cc.egui_ctx.clone());
@@ -1415,12 +1413,11 @@ pub(crate) fn run(mut settings: Settings) {
                 Some(k) => (Some(k), Instant::now() + Duration::from_secs(3) - TOUR_BEFORE),
                 None => (None, Instant::now()),
             });
-            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, logged: String::new(), said_logged: None, glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, gift_shown: Instant::now(), opening: None, pet: None, pet_rects: None, tour }))
+            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, gift_shown: Instant::now(), opening: None, pet: None, pet_rects: None, tour, scene: Default::default(), drawn: Default::default() }))
         }),
     );
-    match result {
-        Err(e) => crate::log::line(&format!("arrêté sur une erreur : {e}")),
-        Ok(()) => crate::log::line("fenêtre fermée"),
+    if let Err(e) = result {
+        crate::log::line(&format!("arrêté sur une erreur : {e}"));
     }
 }
 
@@ -1480,12 +1477,10 @@ impl Overlay {
                 let Some(&(_, st)) = steps.get(k) else {
                     self.tour = None;
                     self.matheo.tip = None;
-                    crate::log::line("visite : finie");
                     return None;
                 };
                 let now = Instant::now();
                 self.tour = Some((Some(k), now));
-                crate::log::line(&format!("visite : étape {}/{} · {}", k + 1, steps.len(), steps[k].0));
                 let m = &mut self.matheo;
                 m.tip = None;
                 m.can = None;
@@ -1677,30 +1672,6 @@ impl eframe::App for Overlay {
             // Not for his own window (as big as the screen, in front after a click on him).
             let ours = crate::front::ours();
             self.full = (screens.into_iter().filter(|s| call || (!ours && os::full_screen(*s))).collect(), Some(Instant::now()));
-            // The journal: the screens, those hidden from (full screen), this window, where he stands,
-            // his windows; when it changes.
-            let real = ctx.input(|i| i.viewport().inner_rect);
-            let mut others: Vec<&usize> = self.others.keys().collect();
-            others.sort();
-            let state = format!(
-                "écrans {:?} ; plein écran {:?}{} ; fenêtre {:?} (réelle {real:?}) ; Mathéo {:?} ; ses fenêtres {others:?} ; souris {:?}{}{} ; attrapé {} ; menu {:?}",
-                os::screens(),
-                self.full.0,
-                if self.call { " (en appel)" } else { "" },
-                self.screen,
-                self.matheo.at.map(|p| (p.x.round(), p.y.round())),
-                mouse.at.map(|p| (p.x.round(), p.y.round())),
-                if mouse.pressed { " gauche" } else { "" },
-                if mouse.right { " droit" } else { "" },
-                self.matheo.grab.is_some(),
-                self.menu.map(|p| (p.x.round(), p.y.round())),
-            );
-            // Said when something but the pointer changed (else a line each second it moves).
-            let key = state.split(" ; souris ").next().unwrap_or_default().to_owned() + &format!("{} {}", self.matheo.grab.is_some(), self.menu.is_some());
-            if key != self.logged {
-                crate::log::line(&state);
-                self.logged = key;
-            }
             // Linux: the window manager told about our windows once it lists them (Windows: their
             // frame taken off again, should one have slipped through).
             #[cfg(any(windows, all(unix, not(target_os = "macos"))))]
@@ -2201,12 +2172,6 @@ impl eframe::App for Overlay {
         } else {
             self.can_away = false;
         }
-        // The journal: each bubble he shows (what it is, not its words).
-        let said = self.matheo.tip.map(|(said, _)| said);
-        if said != self.said_logged {
-            self.said_logged = said;
-            crate::log::line(&format!("bulle : {}", said.map_or("aucune".to_owned(), |s| format!("{s:?}"))));
-        }
         let tour = self.tour_tick();
         let m = &self.matheo;
         // His eyes on the pointer near him, unless a gesture of his looks elsewhere.
@@ -2249,7 +2214,6 @@ impl eframe::App for Overlay {
         let tour_caption = tour.map(|(k, of, label, _)| format!("Visite {k}/{of} · {label}"));
         // His plant's own touch to the outfit.
         let plant = plant.map(|(at, look)| (at, Look { feast: season, ..look }));
-        let antics = &self.antics;
         let mut keys = Vec::new();
         let naming = self.naming.as_ref().map(|n| Naming { pet: n.pet, typed: n.typed.clone(), keys: n.keys, rects: None });
         let t = self.settings.lang.strings();
@@ -2300,20 +2264,53 @@ impl eframe::App for Overlay {
         if menu.is_some() || gallery || tour_caption.is_some() {
             busy = true;
         }
+        // What the screens' windows draw: each draws on its own, only when asked (see `Scene`).
+        if let Ok(mut scene) = self.scene.lock() {
+            *scene = Scene {
+                now,
+                plant,
+                plant_on,
+                rise,
+                antics: self.antics.clone(),
+                swapping,
+                season,
+                gift_view,
+                can,
+                naming: naming.clone(),
+                tip: tip.clone(),
+                asking_pet,
+                asking_mood,
+                mouse: mouse.at,
+                lang: self.settings.lang,
+                pet: pet.cloned(),
+                pet_on,
+                pet_tag: pet_tag.map(str::to_owned),
+                menu,
+                menu_on,
+                rows: rows.clone(),
+                hover,
+                tour_caption: tour_caption.clone(),
+                gallery,
+                home,
+            };
+        }
         // A window over each screen, made once at its size and never moved, drawing what is on its
         // screen: Mathéo (his bubble, his can), his menu. (A window following the pointer from screen
         // to screen, at different scales, flashed, jumped, went to and fro on Windows.) Made hidden,
         // shown once drawn (else, on Windows, a white square first), then always there; none over a
-        // screen another app fills (a film).
+        // screen another app fills (a film). Each drawn again only when something is on it, or just
+        // went from it (a full screen window drawn at each frame, on every screen, cost the GPU a
+        // fifth of itself).
         for (i, (screen, _)) in screens.iter().enumerate() {
             if covered(&self.full.0, *screen) {
                 self.others.remove(&i);
                 continue;
             }
-            let other = self.others.entry(i).or_insert(Other { frames: 0, needed: Instant::now() });
+            let other = self.others.entry(i).or_insert(Other { frames: 0, needed: Instant::now(), full: false });
             other.needed = Instant::now();
             let visible = other.frames >= 2;
-            if other.frames < 2 + u32::from(GLASS) {
+            let new = other.frames < 2 + u32::from(GLASS);
+            if new {
                 // Just made or shown: cleared too, drawn again at once to be shown.
                 self.glass = self.glass.max(1);
                 next = next.min(0.02);
@@ -2321,7 +2318,9 @@ impl eframe::App for Overlay {
             other.frames = other.frames.saturating_add(1);
             let screen = *screen;
             let his = plant_on == Some(i);
-            let menu_here = menu.filter(|_| menu_on == Some(i));
+            let menu_here = menu_on == Some(i) && menu.is_some();
+            let full = his || pet_on == Some(i) || menu_here || (gallery && i == home);
+            let was_full = std::mem::replace(&mut other.full, full);
             // The clicks caught by this window only when the pointer is on its screen over him.
             let pass = !(catching && pointer_on == Some(i));
             // Its own title: Windows finds it by it (see `crate::place`).
@@ -2344,87 +2343,38 @@ impl eframe::App for Overlay {
             if keys_here {
                 take_keys(&title);
             }
-            let (bubble, name_rects, typed_keys, mood_rects, pet_rects) = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of(("matheo-screen", i)), builder, |ctx, _| {
-                if keys_here {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            // Windows places a new window with the scale of the screen it was made on: put over its
+            // screen in that screen's pixels, at each pass (see `crate::place`).
+            #[cfg(windows)]
+            crate::place::put(&title, screen);
+            let id = egui::ViewportId::from_hash_of(("matheo-screen", i));
+            let (scene, drawn) = (self.scene.clone(), self.drawn.clone());
+            ctx.show_viewport_deferred(id, builder, move |ui, _| {
+                let Ok(scene) = scene.lock() else { return };
+                let out = draw_screen(ui, &scene, i, screen, keys_here);
+                // A key typed: read at once (else at the next pass, up to a quarter of a second).
+                if !out.typed_keys.is_empty() {
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
-                // Windows places a new window with the scale of the screen it was made on: put over
-                // its screen in that screen's pixels (see `crate::place`).
-                #[cfg(windows)]
-                crate::place::put(&title, screen);
-                // Drawn from where the window really is (macOS slides a new one under the menu bar).
-                let origin = window_origin(ctx, screen.min);
-                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("matheo")));
-                let mut bubble = None;
-                let mut name_rects = None;
-                let mut mood_rects = None;
-                let mut pet_rects = None;
-                let mut typed_keys = Vec::new();
-                // His gift's pet, behind him.
-                if let (Some(pet), true) = (pet, pet_on == Some(i)) {
-                    pet.paint(&painter, origin.to_vec2(), now, pet_tag);
+                if let Ok(mut drawn) = drawn.lock() {
+                    let was = drawn.entry(i).or_default();
+                    // The keys typed kept until read.
+                    let typed = std::mem::take(&mut was.typed_keys);
+                    *was = Drawn { typed_keys: [typed, out.typed_keys].concat(), ..out };
                 }
-                if let (Some((at, look)), true) = (plant, his) {
-                    // Popping out of the bottom of the screen: drawn lower (where he is stays).
-                    let at = at + Vec2::new(0.0, rise);
-                    paint_antics_behind(&painter, antics, at - origin.to_vec2(), MATHEO_H, look, origin.to_vec2());
-                    paint_matheo_as(&painter, at - origin.to_vec2(), MATHEO_H, now, look);
-                    if let Some(t) = swapping {
-                        paint_swap_dirt(&painter, at - origin.to_vec2(), MATHEO_H, look, t);
-                    }
-                    if let Some(season) = season {
-                        paint_season(&painter, at - origin.to_vec2(), MATHEO_H, now, look, season);
-                    }
-                    paint_antics_front(&painter, antics, MATHEO_H, origin.to_vec2());
-                    if let Some((g, shown, open)) = gift_view {
-                        paint_gift(&painter, g - origin.to_vec2(), shown, open);
-                    }
-                    if let Some(can) = can {
-                        paint_can(&painter, can, origin.to_vec2());
-                    }
-                    if let (Some(n), Some(text)) = (naming.as_ref(), tip.as_deref()) {
-                        let labels = if n.pet { (t.pet_name_hint, t.pet_name_ok, t.name_later) } else { (t.name_hint, t.name_ok, t.name_later) };
-                        let rects = paint_name_bubble(&painter, at - origin.to_vec2(), text, &n.typed, n.keys.is_some(), now, labels, screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
-                        bubble = Some(rects[0]);
-                        name_rects = Some(rects);
-                        if n.keys.is_some() {
-                            typed_keys = ctx.input(|i| i.events.clone());
-                        }
-                    } else if let (true, Some(text)) = (asking_pet, tip.as_deref()) {
-                        let rects = paint_pet_bubble(&painter, at - origin.to_vec2(), text, mouse.at.map(|p| p - origin.to_vec2()), screen.translate(-origin.to_vec2()), t).map(|r| r.translate(origin.to_vec2()));
-                        bubble = Some(rects[0]);
-                        pet_rects = Some(rects);
-                    } else if let (true, Some(text)) = (asking_mood, tip.as_deref()) {
-                        let rects = paint_mood_bubble(&painter, at - origin.to_vec2(), text, mouse.at.map(|p| p - origin.to_vec2()), screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
-                        bubble = Some(rects[0]);
-                        mood_rects = Some(rects);
-                    } else {
-                        bubble = tip.as_deref().map(|text| paint_matheo_tip(&painter, at - origin.to_vec2(), text, screen.translate(-origin.to_vec2())).translate(origin.to_vec2()));
-                    }
-                }
-                // His menu above his bubble.
-                if let Some(menu) = menu_here {
-                    paint_menu(&painter, menu.translate(-origin.to_vec2()), &rows, hover);
-                }
-                if let (Some(caption), true) = (tour_caption.as_deref(), his) {
-                    paint_tour_caption(&painter, screen.translate(-origin.to_vec2()), caption);
-                }
-                if gallery && i == home {
-                    paint_matheo_gallery(&painter, screen.translate(-origin.to_vec2()), now);
-                    paint_season_gallery(&painter, screen.translate(-origin.to_vec2()), now);
-                    paint_skin_gallery(&painter, screen.translate(-origin.to_vec2()), now);
-                    paint_antics_gallery(&painter, screen.translate(-origin.to_vec2()), now);
-                    paint_pet_gallery(&painter, screen.translate(-origin.to_vec2()), now);
-                }
-                (bubble, name_rects, typed_keys, mood_rects, pet_rects)
             });
+            if full || was_full || new || self.glass > 0 {
+                ctx.request_repaint_of(id);
+            }
+            // What it drew last (a frame late: his bubble's parts for the clicks, the keys typed).
+            let Drawn { bubble, name_rects, typed_keys, mood_rects, pet_rects } = self.drawn.lock().ok().and_then(|mut d| d.get_mut(&i).map(std::mem::take)).unwrap_or_default();
             if his && mood_rects.is_some() {
                 self.mood = mood_rects;
             }
             if his && pet_rects.is_some() {
                 self.pet_rects = pet_rects;
             }
-            if bubble.is_some() {
+            if his && bubble.is_some() {
                 self.matheo.bubble = bubble;
             }
             if let Some(n) = &mut self.naming {
@@ -2439,9 +2389,11 @@ impl eframe::App for Overlay {
             }
             keys.extend(typed_keys);
             if his {
-                // His leaves sway gently, slowly: 5 frames a second are enough (what floats around
-                // him in season, smoothly); his blink, on time.
-                next = next.min(if season.is_some() { 0.04 } else { 0.2 });
+                // His leaves sway gently, slowly: 5 frames a second are enough; what floats around
+                // him in season, 12 (snow falls 9 points a second, confetti 14: a point a frame,
+                // smooth; at 25 a second, his whole screen drawn again cost the GPU dearly); his
+                // blink, on time.
+                next = next.min(if season.is_some() { 1.0 / 12.0 } else { 0.2 });
                 let blink = now % 4.0;
                 next = next.min(if blink < 0.12 { 0.12 - blink } else { 4.0 - blink } as f32 + 0.005);
             }
@@ -2494,8 +2446,126 @@ impl eframe::App for Overlay {
     }
 }
 
+/// What the screens' windows draw, as the last pass left it: each window draws it on its own, only
+/// when asked (see `ui`).
+#[derive(Clone, Default)]
+struct Scene {
+    now: f64,
+    /// Mathéo (where, how he looks), on which screen, how much lower (popping out of the bottom).
+    plant: Option<(Pos2, Look)>,
+    plant_on: Option<usize>,
+    rise: f32,
+    antics: Antics,
+    swapping: Option<f32>,
+    season: Option<Season>,
+    gift_view: Option<(Pos2, f32, Option<f32>)>,
+    can: Option<CanView>,
+    naming: Option<Naming>,
+    tip: Option<String>,
+    asking_pet: bool,
+    asking_mood: bool,
+    mouse: Option<Pos2>,
+    lang: crate::i18n::Lang,
+    pet: Option<Pet>,
+    pet_on: Option<usize>,
+    pet_tag: Option<String>,
+    menu: Option<Rect>,
+    menu_on: Option<usize>,
+    rows: Vec<(String, Option<bool>, Choice)>,
+    hover: Option<usize>,
+    tour_caption: Option<String>,
+    gallery: bool,
+    home: usize,
+}
+
+/// What a screen's window drew: his bubble and its parts (screen points), the keys typed in it.
+#[derive(Default)]
+struct Drawn {
+    bubble: Option<Rect>,
+    name_rects: Option<[Rect; 4]>,
+    typed_keys: Vec<egui::Event>,
+    mood_rects: Option<[Rect; 3]>,
+    pet_rects: Option<[Rect; 3]>,
+}
+
+/// Draws in the window over screen `i` (`screen`) what is on it.
+fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect, keys_here: bool) -> Drawn {
+    let now = sc.now;
+    let t = sc.lang.strings();
+    let his = sc.plant_on == Some(i);
+    if keys_here {
+        ui.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+    // Drawn from where the window really is (macOS slides a new one under the menu bar).
+    let origin = window_origin(ui, screen.min);
+    let painter = ui.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("matheo")));
+    let mut bubble = None;
+    let mut name_rects = None;
+    let mut mood_rects = None;
+    let mut pet_rects = None;
+    let mut typed_keys = Vec::new();
+    // His gift's pet, behind him.
+    if let (Some(pet), true) = (&sc.pet, sc.pet_on == Some(i)) {
+        pet.paint(&painter, origin.to_vec2(), now, sc.pet_tag.as_deref());
+    }
+    if let (Some((at, look)), true) = (sc.plant, his) {
+        // Popping out of the bottom of the screen: drawn lower (where he is stays).
+        let at = at + Vec2::new(0.0, sc.rise);
+        paint_antics_behind(&painter, &sc.antics, at - origin.to_vec2(), MATHEO_H, look, origin.to_vec2());
+        paint_matheo_as(&painter, at - origin.to_vec2(), MATHEO_H, now, look);
+        if let Some(t) = sc.swapping {
+            paint_swap_dirt(&painter, at - origin.to_vec2(), MATHEO_H, look, t);
+        }
+        if let Some(season) = sc.season {
+            paint_season(&painter, at - origin.to_vec2(), MATHEO_H, now, look, season);
+        }
+        paint_antics_front(&painter, &sc.antics, MATHEO_H, origin.to_vec2());
+        if let Some((g, shown, open)) = sc.gift_view {
+            paint_gift(&painter, g - origin.to_vec2(), shown, open);
+        }
+        if let Some(can) = sc.can {
+            paint_can(&painter, can, origin.to_vec2());
+        }
+        if let (Some(n), Some(text)) = (sc.naming.as_ref(), sc.tip.as_deref()) {
+            let labels = if n.pet { (t.pet_name_hint, t.pet_name_ok, t.name_later) } else { (t.name_hint, t.name_ok, t.name_later) };
+            let rects = paint_name_bubble(&painter, at - origin.to_vec2(), text, &n.typed, n.keys.is_some(), now, labels, screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
+            bubble = Some(rects[0]);
+            name_rects = Some(rects);
+            if n.keys.is_some() {
+                typed_keys = ui.input(|i| i.events.clone());
+            }
+        } else if let (true, Some(text)) = (sc.asking_pet, sc.tip.as_deref()) {
+            let rects = paint_pet_bubble(&painter, at - origin.to_vec2(), text, sc.mouse.map(|p| p - origin.to_vec2()), screen.translate(-origin.to_vec2()), t).map(|r| r.translate(origin.to_vec2()));
+            bubble = Some(rects[0]);
+            pet_rects = Some(rects);
+        } else if let (true, Some(text)) = (sc.asking_mood, sc.tip.as_deref()) {
+            let rects = paint_mood_bubble(&painter, at - origin.to_vec2(), text, sc.mouse.map(|p| p - origin.to_vec2()), screen.translate(-origin.to_vec2())).map(|r| r.translate(origin.to_vec2()));
+            bubble = Some(rects[0]);
+            mood_rects = Some(rects);
+        } else {
+            bubble = sc.tip.as_deref().map(|text| paint_matheo_tip(&painter, at - origin.to_vec2(), text, screen.translate(-origin.to_vec2())).translate(origin.to_vec2()));
+        }
+    }
+    // His menu above his bubble.
+    if let (Some(menu), true) = (sc.menu, sc.menu_on == Some(i)) {
+        paint_menu(&painter, menu.translate(-origin.to_vec2()), &sc.rows, sc.hover);
+    }
+    if let (Some(caption), true) = (sc.tour_caption.as_deref(), his) {
+        paint_tour_caption(&painter, screen.translate(-origin.to_vec2()), caption);
+    }
+    if sc.gallery && i == sc.home {
+        paint_matheo_gallery(&painter, screen.translate(-origin.to_vec2()), now);
+        paint_season_gallery(&painter, screen.translate(-origin.to_vec2()), now);
+        paint_skin_gallery(&painter, screen.translate(-origin.to_vec2()), now);
+        paint_antics_gallery(&painter, screen.translate(-origin.to_vec2()), now);
+        paint_pet_gallery(&painter, screen.translate(-origin.to_vec2()), now);
+    }
+    Drawn { bubble, name_rects, typed_keys, mood_rects, pet_rects }
+}
+
 /// Your name being typed in his bubble: what so far, the keys taken (frames since, to take them a
 /// few times), his bubble's parts as last drawn (the bubble, the field, « That's me! », « Skip »).
+#[derive(Clone)]
 struct Naming {
     /// The pet's name (else yours).
     pet: bool,
@@ -3700,7 +3770,7 @@ fn paint_sunflower(painter: &egui::Painter, look: Look, now: f64, u: f32, up: &d
         let leaf: Vec<Pos2> = (0..=10)
             .map(|i| i as f32 / 10.0)
             .map(|f| start + dir * f * len + across * (f * std::f32::consts::PI).sin().max(0.0).powf(0.8) * 5.5)
-            .chain((0..=10).rev().map(|i| i as f32 / 10.0).map(|f| start + dir * f * len - across * (f * std::f32::consts::PI).sin().max(0.0).powf(0.8) * 5.5))
+            .chain((1..10).rev().map(|i| i as f32 / 10.0).map(|f| start + dir * f * len - across * (f * std::f32::consts::PI).sin().max(0.0).powf(0.8) * 5.5))
             .map(up)
             .collect();
         painter.line_segment([up(base), up(start)], Stroke::new(1.4 * u, stem_color));
@@ -3881,10 +3951,12 @@ fn sunflower_head(painter: &egui::Painter, look: Look, up: &dyn Fn(Vec2) -> Pos2
             let a = (i as f32 + shift) / 14.0 * std::f32::consts::TAU;
             let dir = (Vec2::new(a.cos(), a.sin()) - Vec2::new(0.0, 0.5 * look.wilt)).normalized();
             let across = Vec2::new(-dir.y, dir.x);
+            // Back down the other side, the tip and the base not again: sin(π) is not quite 0, and
+            // a tip given twice, a hair apart the wrong way round, drew a long yellow spike.
             let petal: Vec<Pos2> = (0..=6)
                 .map(|j| j as f32 / 6.0)
                 .map(|f| c + dir * (6.5 + len * f) * k + across * (f * std::f32::consts::PI).sin() * 2.6 * k)
-                .chain((0..=6).rev().map(|j| j as f32 / 6.0).map(|f| c + dir * (6.5 + len * f) * k - across * (f * std::f32::consts::PI).sin() * 2.6 * k))
+                .chain((1..6).rev().map(|j| j as f32 / 6.0).map(|f| c + dir * (6.5 + len * f) * k - across * (f * std::f32::consts::PI).sin() * 2.6 * k))
                 .map(up)
                 .collect();
             painter.add(egui::Shape::convex_polygon(petal, wilted(fill, (196, 170, 110), look.wilt), Stroke::new(0.7 * u, wilted(edge, (150, 120, 70), look.wilt))));
@@ -4104,7 +4176,7 @@ mod skin_tests {
 /// His antics, put over his physics: now and
 /// then a parachute when he falls from high, dust where he lands and slides, squashed and wobbling
 /// as he lands, his eyes wide in the air, leaning back as he slides.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Antics {
     /// Last frame: in the air, and how fast he fell.
     air: bool,
@@ -4768,6 +4840,15 @@ mod os {
         if pid as u32 == std::process::id() {
             return false;
         }
+        // Taking a screenshot (⌘⇧4, ⌘⇧5): its veil covers the screen, but it's no film. Taken for
+        // one, his window went and came back under the veil, and the veil stayed (dimmed, the
+        // shot's area light) until the Mac was locked.
+        if front.bundleIdentifier().is_some_and(|id| {
+            let id = id.to_string();
+            id.starts_with("com.apple.screencapture") || id == "com.apple.screenshot.launcher"
+        }) {
+            return false;
+        }
         covered(screen, pid, full_space(screen))
     }
 
@@ -5290,15 +5371,15 @@ mod os {
         use x11rb::protocol::xproto::{MapState, PropMode};
         use x11rb::wrapper::ConnectionExt as _;
 
-        /// The root's children looked at, the listed windows not ours, those asked again, when last.
-        type Seen = (Vec<Window>, Vec<Window>, Vec<Window>, Option<Instant>);
-        static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new((Vec::new(), Vec::new(), Vec::new(), None));
+        /// The root's children looked at, the listed windows not ours, when last.
+        type Seen = (Vec<Window>, Vec<Window>, Option<Instant>);
+        static SEEN: std::sync::Mutex<Seen> = std::sync::Mutex::new((Vec::new(), Vec::new(), None));
         let Some((conn, root)) = x() else { return };
         let me = std::process::id();
         let names = ["_NET_WM_STATE", "_NET_WM_DESKTOP", "_NET_WM_STATE_SKIP_TASKBAR", "_NET_WM_STATE_SKIP_PAGER", "_NET_WM_STATE_STICKY", "_NET_WM_STATE_ABOVE"];
         let Some([state, desktop, skip_bar, skip_pager, sticky, above]) = names.map(|n| atom(conn, n)).into_iter().collect::<Option<Vec<_>>>().and_then(|v| <[u32; 6]>::try_from(v).ok()) else { return };
         let Ok(mut seen) = SEEN.lock() else { return };
-        let (children, strangers, asked, last) = &mut *seen;
+        let (children, strangers, last) = &mut *seen;
         // Ours not shown yet (right under the root: a shown one is in its frame).
         if let Some(tree) = conn.query_tree(*root).ok().and_then(|c| c.reply().ok()) {
             children.retain(|w| tree.children.contains(w));
@@ -5332,10 +5413,6 @@ mod os {
                 }
                 if values(conn, w, "_NET_WM_STATE").contains(&skip_bar) {
                     continue;
-                }
-                if !asked.contains(&w) {
-                    asked.push(w);
-                    crate::log::line(&format!("fenêtre {w:#x} dans la barre des tâches : sortie demandée"));
                 }
                 // 1: add; then the source, a normal application.
                 let _ = conn.send_event(false, *root, mask, ClientMessageEvent::new(32, w, state, [1, skip_bar, skip_pager, 1, 0]));
