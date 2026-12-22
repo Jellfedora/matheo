@@ -71,6 +71,9 @@ struct Overlay {
     /// Windows: frames left to clear what stays behind the drawing (see `glass`), after a change
     /// that may have made it white.
     glass: u8,
+    /// Windows: when the last pass began (see `FRAME`).
+    #[cfg(windows)]
+    frame: Option<Instant>,
     /// Where his eyes look (see `Look::gaze`), going smoothly towards the pointer near him.
     gaze: Vec2,
     /// Changing plant: the one before, and since when (see `swap_at`).
@@ -1509,7 +1512,7 @@ pub(crate) fn run(mut settings: Settings) {
                 Some(k) => (Some(k), Instant::now() + Duration::from_secs(3) - TOUR_BEFORE),
                 None => (None, Instant::now()),
             });
-            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, glass: GLASS, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, gift_shown: Instant::now(), opening: None, pet: None, pet_rects: None, toy: None, mess_next: None, messes: Vec::new(), grumble: None, tour, scene: Default::default(), drawn: Default::default() }))
+            Ok(Box::new(Overlay { mouse, hot: hot.clone(), settings, screen: start, work, pressed: false, right: false, last: None, full: (Vec::new(), None), call: false, matheo, menu: None, told_newer: false, told_failed: false, leaving: None, others: Default::default(), season: Season::now(), antics: Antics::default(), care: Care::new(first, news), page: Page::Main, naming: None, mood: None, glass: GLASS, #[cfg(windows)] frame: None, gaze: Vec2::ZERO, swap: None, can_counted: None, can_away: false, entered: false, pop: None, gift_shown: Instant::now(), opening: None, pet: None, pet_rects: None, toy: None, mess_next: None, messes: Vec::new(), grumble: None, tour, scene: Default::default(), drawn: Default::default() }))
         }),
     );
     if let Err(e) = result {
@@ -1783,8 +1786,20 @@ impl Overlay {
     }
 }
 
+/// Windows: the time between two passes, at least: 60 a second. Its windows don't wait for their
+/// screens' refresh (see `run`): nothing else would hold him back while he moves or his menu is open.
+#[cfg(windows)]
+const FRAME: Duration = Duration::from_micros(16_667);
+
 impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        {
+            if let Some(last) = self.frame {
+                std::thread::sleep(FRAME.saturating_sub(last.elapsed()));
+            }
+            self.frame = Some(Instant::now());
+        }
         let ctx = ui.ctx().clone();
         let now = ctx.input(|i| i.time);
         let dt = self.last.map_or(0.016, |l| (now - l) as f32).clamp(0.001, 0.05);
@@ -2669,7 +2684,12 @@ impl eframe::App for Overlay {
                 }
             });
             if full || was_full || new || self.glass > 0 {
-                ctx.request_repaint_of(id);
+                // Windows: once (a request with no delay draws twice), but for a new window, settling.
+                if cfg!(windows) && !new && self.glass == 0 {
+                    ctx.request_repaint_after_for(Duration::from_nanos(1), id);
+                } else {
+                    ctx.request_repaint_of(id);
+                }
             }
             // What it drew last (a frame late: his bubble's parts for the clicks, the keys typed).
             let Drawn { bubble, name_rects, typed_keys, mood_rects, pet_rects } = self.drawn.lock().ok().and_then(|mut d| d.get_mut(&i).map(std::mem::take)).unwrap_or_default();
