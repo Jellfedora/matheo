@@ -169,6 +169,8 @@ struct Plant {
     moved: (Option<Pos2>, Instant),
     /// His bubble on the screens (points), as last drawn: a click there closes it.
     bubble: Option<Rect>,
+    /// Where he stood when grabbed (his place): thrown far from it, the dog brings him back there.
+    home: Option<Pos2>,
 }
 
 impl Default for Plant {
@@ -176,7 +178,7 @@ impl Default for Plant {
         // Not the same advice first at each start (water first all the same).
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 60) as usize;
         let quiet = matheo_quiet_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok());
-        Self { at: matheo_load(), vy: 0.0, grab: None, pass: true, press: None, vx: 0.0, tilt: 0.0, spin: 0.0, track: Default::default(), flips: Vec::new(), way: 0.0, quiet, dizzy: None, bonk: None, tip: None, can: None, glad: None, thirst: matheo_thirst_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok()).unwrap_or(0), tired: (false, None), friday: false, active_since: Instant::now(), break_said: None, growth: matheo_growth_load(), next_tip: Instant::now() + TIP_FIRST, told: seed % 60 * 2, moved: (None, Instant::now()), bubble: None }
+        Self { at: matheo_load(), vy: 0.0, grab: None, pass: true, press: None, vx: 0.0, tilt: 0.0, spin: 0.0, track: Default::default(), flips: Vec::new(), way: 0.0, quiet, dizzy: None, bonk: None, tip: None, can: None, glad: None, thirst: matheo_thirst_file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| t.trim().parse().ok()).unwrap_or(0), tired: (false, None), friday: false, active_since: Instant::now(), break_said: None, growth: matheo_growth_load(), next_tip: Instant::now() + TIP_FIRST, told: seed % 60 * 2, moved: (None, Instant::now()), bubble: None, home: None }
     }
 }
 
@@ -775,6 +777,34 @@ struct Look {
     reach: f32,
     /// Grumbling (the pet's little accident, you still at work): his brows knitted, his mouth turned down.
     cross: bool,
+}
+
+/// Thrown this far from his place (points across), the dog brings him back.
+const RESCUE_FROM: f32 = 120.0;
+
+/// Where the dog takes Mathéo (standing at `foot`, as `look` has him, tipped towards it on his
+/// `side`, 1 right): the tip of his outer leaf on that side (as `paint_matheo_as` draws it); the rim
+/// of his pot for Paloma and Hélio.
+fn matheo_bite(foot: Pos2, look: &Look, side: f32, now: f64) -> Pos2 {
+    let u = MATHEO_H / 70.0;
+    let foot = foot - Vec2::new(0.0, look.hop);
+    let pivot = foot - Vec2::new(0.0, 20.0 * u);
+    let (sin, cos) = look.tilt.sin_cos();
+    let at = |x: f32, y: f32| {
+        let v = Vec2::new(x, y + 20.0) * u;
+        pivot + Vec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos)
+    };
+    if look.skin != Skin::Classic {
+        return at(side * 21.0, -28.0);
+    }
+    let extra = look.extra.min(3);
+    let (angle, len, k) = if side > 0.0 { (1.1f32, 28.0f32, extra + 4) } else { (-1.0, 30.0, extra) };
+    let droop = look.wilt.max(if look.tired { 0.3 } else { 0.0 });
+    let sway = (now * if look.tired { 0.6 } else { 1.3 } + k as f64 * 0.9).sin() as f32 * 0.08;
+    let len = len * (1.0 - 0.15 * look.wilt);
+    let a = -std::f32::consts::FRAC_PI_2 + angle * 0.8 * (1.0 + droop * 0.9) * (1.0 - 0.75 * look.reach) + sway + look.tilt;
+    // Its tip in the mouth, a little short of the very end.
+    at(angle * 6.0, -32.0) + Vec2::angled(a) * len * 1.05 * u
 }
 
 fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, look: Look) {
@@ -1974,6 +2004,7 @@ impl eframe::App for Overlay {
         // he falls back to the foot of the screen under him.
         let mut plant_busy = false;
         let mut held = false;
+        let towed = self.pet.as_ref().is_some_and(|p| p.towing().is_some());
         {
             let plant = &mut self.matheo;
             let at = *plant.at.get_or_insert_with(|| Pos2::new(self.work.max.x - 160.0, self.work.max.y));
@@ -1999,7 +2030,14 @@ impl eframe::App for Overlay {
             } else if click && on_bubble {
                 plant.tip = None;
             } else if click && over {
-                // Caught, even in the air.
+                // Caught, even in the air; standing, where he was is his place (the dog brings him
+                // back there), unless the dog is bringing him back already; it lets go.
+                if plant.home.is_none() && plant.vx == 0.0 && plant.vy == 0.0 && plant.tilt == 0.0 {
+                    plant.home = Some(at);
+                }
+                if let Some(pet) = &mut self.pet {
+                    pet.call_off();
+                }
                 plant.grab = mouse.at.map(|p| at - p);
                 plant.press = mouse.at;
                 plant.track.clear();
@@ -2072,10 +2110,16 @@ impl eframe::App for Overlay {
                         let v = (p1 - p0) / (t1 - t0) as f32;
                         let v = if v.length() > 4500.0 { v.normalized() * 4500.0 } else { v };
                         (plant.vx, plant.vy, plant.spin) = (v.x, v.y, v.x * 0.004);
+                        // Put down gently, not thrown: his new place.
+                        if v.length() < 500.0 {
+                            plant.home = None;
+                        }
                     }
                     plant.track.clear();
                     plant_busy = true;
                 }
+                // The dog pulling him back by a leaf (below).
+                _ if towed => {}
                 _ => {
                     // Falling, flying, bouncing off the screens' edges, standing up again on the floor.
                     let half = MATHEO_H * 0.4;
@@ -2133,6 +2177,12 @@ impl eframe::App for Overlay {
                             p.x = matheo_floor(p, &grounds, dock).0;
                             if plant.tilt == 0.0 {
                                 matheo_save(p);
+                                // Landed far from his place: the dog runs to bring him back.
+                                if let Some(home) = plant.home
+                                    && !((p.x - home.x).abs() > RESCUE_FROM && self.pet.as_mut().is_some_and(|pet| pet.rescue(home, p, &grounds)))
+                                {
+                                    plant.home = None;
+                                }
                             }
                         }
                         plant.at = Some(p);
@@ -2244,6 +2294,22 @@ impl eframe::App for Overlay {
             }
             let floor = |p| matheo_floor(p, &grounds, dock);
             pet_wait = pet.step(dt, &floor, &grounds, self.matheo.at, self.toy.as_mut());
+            // Brought back home: glad; stopped at an edge: there is his place now.
+            if let Some(home) = pet.towed.take() {
+                self.matheo.home = None;
+                if home {
+                    self.matheo.glad = Some(Instant::now() + Duration::from_secs(3));
+                }
+            }
+            // Pulled by a leaf: where the dog has him, leaning towards it, his pot's edge on the floor.
+            if let (Some((x, tilt, _)), None, Some(at)) = (pet.towing(), self.matheo.grab, self.matheo.at) {
+                let ground = floor(Pos2::new(x, at.y - 1.0)).1;
+                let lift = (14.0 * tilt.sin().abs() + 20.0 * tilt.cos() - 20.0).max(0.0) * MATHEO_H / 70.0;
+                let plant = &mut self.matheo;
+                plant.at = Some(Pos2::new(x, ground - lift));
+                (plant.tilt, plant.vx, plant.vy, plant.spin) = (tilt, 0.0, 0.0, 0.0);
+                plant_busy = true;
+            }
             if let Some(toy) = &mut self.toy
                 && !pet.holds()
             {
@@ -2387,6 +2453,12 @@ impl eframe::App for Overlay {
         if let Some((hop, squash)) = pop_look {
             look.hop += hop;
             look.squash = squash;
+        }
+        // The dog towing him: its mouth on his leaf.
+        if let (Some(pet), Some(at)) = (&mut self.pet, m.at)
+            && let Some((_, _, side)) = pet.towing()
+        {
+            pet.bite(matheo_bite(at, &look, side, now));
         }
         let swapping = self.swap.map(|(_, since)| since.elapsed().as_secs_f32());
         let can = m.at.zip(m.can).filter(|_| !self.can_away).map(|(at, (since, pour))| can_view(at, can_side(at, &works), since, pour));
@@ -2713,8 +2785,8 @@ fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect, keys_here: bool)
     for &(at, shown, sweep) in sc.messes.iter().filter(|(at, ..)| lies_on(*at, screen)) {
         paint_mess(&painter, at - origin.to_vec2(), shown, sweep, sc.now);
     }
-    // His gift's pet, behind him.
-    if let Some(pet) = sc.pet.as_ref().filter(|p| sc.pet_on == Some(i) || p.reach().intersects(screen)) {
+    // His gift's pet, behind him (in front, pulling him by a leaf).
+    if let Some(pet) = sc.pet.as_ref().filter(|p| (sc.pet_on == Some(i) || p.reach().intersects(screen)) && (p.towing().is_none() || !his)) {
         pet.paint(&painter, origin.to_vec2(), now, sc.pet_tag.as_deref());
     }
     if let (Some(toy), Some(pet)) = (&sc.toy, &sc.pet)
@@ -2732,6 +2804,9 @@ fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect, keys_here: bool)
         }
         if let Some(season) = sc.season {
             paint_season(&painter, at - origin.to_vec2(), MATHEO_H, now, look, season);
+        }
+        if let Some(pet) = sc.pet.as_ref().filter(|p| p.towing().is_some()) {
+            pet.paint(&painter, origin.to_vec2(), now, sc.pet_tag.as_deref());
         }
         paint_antics_front(&painter, &sc.antics, MATHEO_H, origin.to_vec2());
         if let Some((g, shown, open)) = sc.gift_view {
