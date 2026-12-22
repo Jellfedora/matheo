@@ -357,6 +357,7 @@ impl Plant {
             feast: None,
             reach: 0.0,
             cross: false,
+            dev: crate::update::ALPHA || (cfg!(debug_assertions) && std::env::var_os("MATHEO_ALPHA").is_some()),
             wilt: self.wilt(),
         }
     }
@@ -777,6 +778,8 @@ struct Look {
     reach: f32,
     /// Grumbling (the pet's little accident, you still at work): his brows knitted, his mouth turned down.
     cross: bool,
+    /// « dev » at the bottom of his pot (an alpha, see `update.rs`).
+    dev: bool,
 }
 
 /// Thrown this far from his place (points across), the dog brings him back.
@@ -885,6 +888,13 @@ fn paint_matheo_as(painter: &egui::Painter, foot: Pos2, size: f32, now: f64, loo
     }
     painter.circle_filled(at(-10.0, -11.0), 2.2 * u, Color32::from_rgba_unmultiplied(255, 140, 140, 90));
     painter.circle_filled(at(10.0, -11.0), 2.2 * u, Color32::from_rgba_unmultiplied(255, 140, 140, 90));
+    if look.dev {
+        // Turning with him, between his mouth and the floor.
+        let text = painter.layout_no_wrap("dev".to_owned(), FontId::proportional(7.5 * u), Color32::from_rgb(255, 236, 200));
+        let half = text.size() / 2.0;
+        let corner = at(0.0, -3.7) - Vec2::new(half.x * cos - half.y * sin, half.x * sin + half.y * cos);
+        painter.add(egui::epaint::TextShape::new(corner, text, Color32::WHITE).with_angle(look.tilt));
+    }
     // Friday afternoon: black sunglasses, a glint on each lens, the arms going round the pot.
     if look.shades {
         let frame = Color32::from_rgb(12, 12, 16);
@@ -1463,7 +1473,8 @@ pub(crate) fn run(mut settings: Settings) {
     let first = !matheo_file().is_some_and(|f| f.exists());
     // A new version (not his very first start): he tells what's new in it. Debug builds:
     // `MATHEO_NEWS=1` to see it.
-    let news = (!first && settings.seen.as_deref() != Some(crate::update::VERSION)) || (cfg!(debug_assertions) && std::env::var_os("MATHEO_NEWS").is_some());
+    // Not an alpha: it's all told with the version everyone gets.
+    let news = (!first && !crate::update::ALPHA && settings.seen.as_deref() != Some(crate::update::VERSION)) || (cfg!(debug_assertions) && std::env::var_os("MATHEO_NEWS").is_some());
     if settings.seen.as_deref() != Some(crate::update::VERSION) {
         settings.seen = Some(crate::update::VERSION.to_owned());
         settings.save();
@@ -2016,7 +2027,7 @@ impl eframe::App for Overlay {
         let towed = self.pet.as_ref().is_some_and(|p| p.towing().is_some());
         {
             let plant = &mut self.matheo;
-            let at = *plant.at.get_or_insert_with(|| Pos2::new(self.work.max.x - 160.0, self.work.max.y));
+            let at = *plant.at.get_or_insert_with(|| Pos2::new(self.work.max.x - if crate::update::ALPHA { 290.0 } else { 160.0 }, self.work.max.y));
             let body = Rect::from_center_size(at - Vec2::new(0.0, MATHEO_H * 0.5), Vec2::new(MATHEO_H * 0.7, MATHEO_H));
             let on_bubble = plant.tip.is_some() && mouse.at.zip(plant.bubble).is_some_and(|(p, r)| r.contains(p));
             let side = can_side(at, &works);

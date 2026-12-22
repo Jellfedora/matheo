@@ -14,6 +14,33 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// An alpha (X.Y.Z-alpha.N), tried before everyone gets X.Y.Z: an app of its own, installed beside
+/// Mathéo without touching him (its name, its folder, its port, its start with the computer), « dev »
+/// written on its pot. Each only follows its own updates.
+pub const ALPHA: bool = is_alpha(VERSION);
+
+const fn is_alpha(version: &str) -> bool {
+    let v = version.as_bytes();
+    let mut i = 0;
+    while i < v.len() {
+        if v[i] == b'-' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The program's name in the archive (scripts/package.sh).
+#[cfg(not(target_os = "macos"))]
+const PROGRAM: &str = match (ALPHA, cfg!(windows)) {
+    (false, true) => "matheo.exe",
+    (false, false) => "matheo",
+    (true, true) => "matheo-alpha.exe",
+    (true, false) => "matheo-alpha",
+};
+#[cfg(target_os = "macos")]
+const PROGRAM: &str = "matheo";
 const BASE: &str = "https://185.245.143.130/floor";
 /// The key the release archives are signed with (Ed25519, raw, base64): its private half a secret of
 /// the CI (MATHEO_UPDATE_KEY), kept in ~/.matheo-signing/update-ed25519.pem.
@@ -82,11 +109,13 @@ fn agent(total: Duration) -> ureq::Agent {
     ureq::config::Config::builder().timeout_connect(Some(Duration::from_secs(15))).timeout_global(Some(total)).build().new_agent()
 }
 
-/// (major, minor, patch).
-fn parse(v: &str) -> Option<(u64, u64, u64)> {
-    let core = v.trim_start_matches('v').split(['-', '+']).next()?;
+/// (major, minor, patch), then the alpha's number (X.Y.Z-alpha.N), all of them before X.Y.Z itself.
+fn parse(v: &str) -> Option<(u64, u64, u64, u64)> {
+    let v = v.trim_start_matches('v').split('+').next()?;
+    let (core, pre) = v.split_once('-').map_or((v, None), |(core, pre)| (core, Some(pre)));
     let mut parts = core.split('.').map(str::parse::<u64>);
-    Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?))
+    let pre = pre.map_or(u64::MAX, |p| p.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0));
+    Some((parts.next()?.ok()?, parts.next()?.ok()?, parts.next()?.ok()?, pre))
 }
 
 pub(crate) fn is_newer(candidate: &str, current: &str) -> bool {
@@ -94,8 +123,10 @@ pub(crate) fn is_newer(candidate: &str, current: &str) -> bool {
 }
 
 fn latest() -> Result<Option<(String, Asset)>> {
+    // An alpha only follows the alphas: the newest that has this system's archive.
+    let url = if ALPHA { format!("{BASE}/v1/matheo/alpha?archive={ARCHIVE}") } else { format!("{BASE}/v1/matheo/release") };
     let release: Release = agent(Duration::from_secs(30))
-        .get(format!("{BASE}/v1/matheo/release"))
+        .get(url)
         .header("User-Agent", concat!("matheo/", env!("CARGO_PKG_VERSION")))
         .call()
         .context("floor unreachable")?
@@ -198,8 +229,7 @@ fn install_from(exe: &Path, asset: &Asset) -> Result<()> {
     let staging = tempdir(exe.parent().context("unknown executable directory")?)?;
     let result = (|| {
         extract(&archive, &staging)?;
-        let name = if cfg!(windows) { "matheo.exe" } else { "matheo" };
-        let new = find(&staging, name).with_context(|| format!("{name} missing from the archive"))?;
+        let new = find(&staging, PROGRAM).with_context(|| format!("{PROGRAM} missing from the archive"))?;
         #[cfg(not(target_os = "macos"))]
         return self_replace::self_replace(&new).context("could not replace the executable");
         #[cfg(target_os = "macos")]
@@ -277,7 +307,7 @@ fn replace_bundle(bundle: &Path, archive: &[u8]) -> Result<()> {
     let staging = tempdir(parent)?;
     let result = (|| {
         extract(archive, &staging)?;
-        let new = find(&staging, "Mathéo.app").or_else(|| find(&staging, "Matheo.app")).context("Mathéo.app missing from the archive")?;
+        let new = if ALPHA { find(&staging, "Mathéo Alpha.app") } else { find(&staging, "Mathéo.app").or_else(|| find(&staging, "Matheo.app")) }.context("Mathéo.app missing from the archive")?;
         let old = staging.join("previous.app");
         std::fs::rename(bundle, &old).with_context(|| format!("cannot replace {}", bundle.display()))?;
         if let Err(e) = std::fs::rename(&new, bundle) {
@@ -327,6 +357,11 @@ mod tests {
         assert!(is_newer("1.0.0", "0.10.0"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("garbage", "0.1.0"));
+        assert!(is_alpha("0.7.0-alpha.1") && !is_alpha("0.7.0"));
+        // The alphas, one after another, then the version itself.
+        for (new, old) in [("0.7.0-alpha.1", "0.6.0"), ("0.7.0-alpha.2", "0.7.0-alpha.1"), ("0.7.0-alpha.10", "0.7.0-alpha.9"), ("0.7.0", "0.7.0-alpha.10"), ("0.7.1-alpha.1", "0.7.0")] {
+            assert!(is_newer(new, old) && !is_newer(old, new), "{new} {old}");
+        }
     }
 
     /// A signature made by the release key (openssl pkeyutl -sign -rawin, as the CI does).

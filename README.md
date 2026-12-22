@@ -59,6 +59,9 @@ l’appli et la relance.
    `MACOS_SIGN_P12`, `MACOS_SIGN_P12_PASSWORD`).
    Chaque système est publié dès qu’il est prêt, sans attendre les autres (`release-os.yml`) ; en attendant le
    sien, la page propose la version d’avant. Un système en échec : `gh run rerun <run> --failed`.
+   En avant-première : `scripts/release.sh X.Y.Z-alpha.N` (sans section dans `CHANGELOG.md`). C’est une appli à
+   part, « Mathéo Alpha », installée à côté de la sienne sans y toucher (son dossier `Matheo-alpha`, son démarrage), « dev »
+   écrit sur son pot ; chacune ne reçoit que ses propres mises à jour. L’alpha validée, on publie `X.Y.Z` pour tout le monde.
 3. Dépôt public : les minutes GitHub Actions sont gratuites.
 4. Changer de clé de release : l’ancienne dans le secret `MATHEO_PREVIOUS_KEY` signe encore une version (la
    première qui porte la nouvelle clé publique), puis on supprime ce secret. Les versions plus anciennes

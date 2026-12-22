@@ -26,7 +26,7 @@ use std::path::PathBuf;
 /// Mathéo's own folder: his settings, where he stands, his thirst, his growth (a debug build's
 /// apart, so trying one never touches the installed Mathéo).
 pub(crate) fn config_dir() -> Option<PathBuf> {
-    let name = if cfg!(debug_assertions) { "Matheo-dev" } else { "Matheo" };
+    let name = if cfg!(debug_assertions) { "Matheo-dev" } else if update::ALPHA { "Matheo-alpha" } else { "Matheo" };
     let dir = directories::ProjectDirs::from("", "", name)?.config_dir().to_path_buf();
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir)
@@ -61,8 +61,8 @@ fn main() {
         std::env::remove_var("WAYLAND_DISPLAY");
     }
     // One Mathéo at a time: a second start just ends (the port held for the process's life). A debug
-    // build has its own, to be tried beside the installed Mathéo.
-    let port = if cfg!(debug_assertions) { 47_392 } else { 47_391 };
+    // build and an alpha have their own, to be tried beside the installed Mathéo.
+    let port = if cfg!(debug_assertions) { 47_392 } else if update::ALPHA { 47_393 } else { 47_391 };
     let Ok(_alone) = std::net::TcpListener::bind(("127.0.0.1", port)) else {
         // Not a word in the journal: it's the running Mathéo's.
         eprintln!("Mathéo tourne déjà (port {port})");

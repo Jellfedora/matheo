@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Mathéo</string>
+    <string>{{NAME}}</string>
     <key>CFBundleDisplayName</key>
-    <string>Mathéo</string>
+    <string>{{NAME}}</string>
     <key>CFBundleIdentifier</key>
-    <string>fr.jellfedora.matheo</string>
+    <string>{{ID}}</string>
     <key>CFBundleExecutable</key>
     <string>matheo</string>
     <key>CFBundleIconFile</key>
