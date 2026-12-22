@@ -1,10 +1,11 @@
 //! His Christmas gift (the office Christmas, December 18): he asks whether you'd rather have a dog or
 //! a cat, then a parcel stands beside him; a click opens it, and out jumps a husky puppy or a kitten.
 //! It strolls along the foot of the screens, sits, naps, comes to see him, and loves being clicked.
-//! It stays (his menu puts it away and back).
+//! It stays (his menu puts it away and back, changes it for the other one, and gives one to those who
+//! missed the gift).
 
 use super::*;
-use crate::settings::Pet as Kind;
+use crate::settings::{Breed, Pet as Kind};
 
 /// Unanswered, which you'd rather asked again that long after.
 pub(super) const GIFT_AGAIN: Duration = Duration::from_secs(15 * 60);
@@ -157,6 +158,40 @@ pub(super) fn paint_pet_bubble(painter: &egui::Painter, foot: Pos2, question: &s
     [r, dog, cat]
 }
 
+/// To another screen: a leap that far at most (from edge to edge, points), landing that far from its
+/// edge; how long at most to get there.
+const LEAP_FAR: f32 = 260.0;
+const EDGE: f32 = 40.0;
+/// Floors further apart than that (points): by its burrow, a leap that high would be a flight.
+const LEAP_HIGH: f32 = 220.0;
+const BURROW_LASTS: Duration = Duration::from_millis(1300);
+/// All of it under the floor.
+const DEEP: f32 = 54.0;
+
+/// How far under the floor in its burrow, `t` of the way (0 to 1).
+fn burrow_at(t: f32) -> f32 {
+    let hop = |s: f32| (s * std::f32::consts::PI).sin();
+    match t {
+        t if t < 0.2 => -12.0 * hop(t / 0.2),
+        t if t < 0.4 => DEEP * ((t - 0.2) / 0.2).powi(2),
+        t if t < 0.6 => DEEP,
+        t if t < 0.8 => DEEP - (DEEP + 24.0) * smooth((t - 0.6) / 0.2),
+        t => -24.0 * (1.0 - ((t - 0.8) / 0.2).powi(2)),
+    }
+}
+const TREK_LASTS: Duration = Duration::from_secs(120);
+
+/// Which screen's ground (its number) what stands at `at` is on.
+fn ground_of(at: Pos2, grounds: &[Rect]) -> Option<usize> {
+    grounds.iter().position(|g| g.x_range().contains(at.x) && (g.min.y..=g.max.y).contains(&(at.y - 1.0)))
+}
+
+/// The screens one leap away from the one of ground `k`.
+fn beside(k: usize, grounds: &[Rect]) -> Vec<Option<usize>> {
+    let h = grounds[k];
+    (0..grounds.len()).filter(|&j| j != k && grounds[j].min.x - h.max.x < LEAP_FAR && h.min.x - grounds[j].max.x < LEAP_FAR).map(Some).collect()
+}
+
 /// What the pet is doing.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Doing {
@@ -165,14 +200,24 @@ enum Doing {
     Walk,
     /// Going to see Mathéo.
     Visit,
+    /// Off to another screen, up to there.
+    Trek(Pos2),
+    /// Going from one screen to the next, on its way there (`then`): a leap to one beside; to one
+    /// above or below, down its burrow (`burrow`) and out of the other's floor.
+    Leap { from: Pos2, to: Pos2, then: Pos2, burrow: bool },
     Sit,
     Sleep,
+    /// Its little accident, straining.
+    Mess,
+    /// Running after its toy; at it (the puppy gnawing its bone, the kitten about to bat its yarn).
+    Fetch,
+    Play,
 }
 
-/// His gift: a husky puppy or a kitten, strolling along the foot of the screens.
+/// His gift: a puppy or a kitten, strolling along the foot of the screens.
 #[derive(Clone)]
 pub(super) struct Pet {
-    kind: Kind,
+    breed: Breed,
     /// Between its paws, on the floor (screen points).
     pub(super) at: Pos2,
     /// Facing right (1) or left (-1).
@@ -184,22 +229,29 @@ pub(super) struct Pet {
     stride: f32,
     /// Clicked: hopping, glad, a heart rising.
     patted: Option<Instant>,
+    /// Its little accident just left there (to be taken by who looks after it).
+    pub(super) left: Option<Pos2>,
+    /// Asked to go to another screen (its demo).
+    pub(super) wander: bool,
+    /// Leaping after its toy; how many times yet the kitten bats it.
+    chasing: bool,
+    bats: u64,
     seed: u64,
 }
 
 impl Pet {
     /// Out of the parcel standing at `from`, jumping to its side `face`.
-    pub(super) fn out(kind: Kind, from: Pos2, face: f32) -> Self {
-        let mut pet = Self::new(kind, from, face);
+    pub(super) fn out(breed: Breed, from: Pos2, face: f32) -> Self {
+        let mut pet = Self::new(breed, from, face);
         pet.doing = Doing::Out { from: from - Vec2::new(0.0, 22.0), to: from.x + face * 46.0 };
         pet
     }
 
     /// Sitting at `at`, facing `face` (at the start, beside Mathéo).
-    pub(super) fn new(kind: Kind, at: Pos2, face: f32) -> Self {
+    pub(super) fn new(breed: Breed, at: Pos2, face: f32) -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64) | 1;
         let now = Instant::now();
-        Self { kind, at, face, doing: Doing::Sit, since: now, until: now + Duration::from_secs(4), stride: 0.0, patted: None, seed }
+        Self { breed, at, face, doing: Doing::Sit, since: now, until: now + Duration::from_secs(4), stride: 0.0, patted: None, left: None, wander: false, chasing: false, bats: 0, seed }
     }
 
     fn roll(&mut self) -> u64 {
@@ -215,7 +267,7 @@ impl Pet {
     }
 
     fn speed(&self) -> f32 {
-        match self.kind {
+        match self.breed.kind() {
             Kind::Dog => 52.0,
             Kind::Cat => 40.0,
         }
@@ -227,10 +279,10 @@ impl Pet {
     }
 
     /// What next, by chance: a walk, a visit to Mathéo, sitting, a nap.
-    fn next(&mut self, matheo: Option<Pos2>) {
+    fn next(&mut self, matheo: Option<Pos2>, grounds: &[Rect], toy: Option<&Toy>) {
         let r = self.roll() % 100;
         match self.doing {
-            Doing::Walk | Doing::Visit => {
+            Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Fetch => {
                 if r < 55 {
                     let t = self.secs(5, 16);
                     self.start(Doing::Sit, t);
@@ -245,9 +297,21 @@ impl Pet {
                     self.start(Doing::Walk, t);
                 }
             }
-            Doing::Out { .. } | Doing::Sit => {
-                if r < 22 && matheo.is_some_and(|m| (m.x - self.at.x).abs() > 70.0) {
+            Doing::Out { .. } | Doing::Leap { .. } | Doing::Sit => {
+                // Mathéo on another screen: a leap to it first, if it's beside, above or below.
+                let far = matheo.filter(|m| ground_of(*m, grounds) != ground_of(self.at, grounds));
+                if r < 22 && let Some(m) = far {
+                    match self.beside(grounds).contains(&ground_of(m, grounds)) {
+                        true => self.start(Doing::Trek(m + Vec2::new(60.0, 0.0)), TREK_LASTS),
+                        false => self.start(Doing::Walk, Duration::from_secs(5)),
+                    }
+                } else if r < 22 && matheo.is_some_and(|m| (m.x - self.at.x).abs() > 70.0) {
                     self.start(Doing::Visit, Duration::from_secs(30));
+                } else if r < 40 && let Some(to) = self.elsewhere(grounds) {
+                    self.start(Doing::Trek(to), TREK_LASTS);
+                } else if r < 58 && toy.is_some_and(|t| t.calm() && self.towards(t.at, grounds).is_some()) {
+                    // Its toy, by itself.
+                    self.fetch();
                 } else if r < 88 {
                     self.face = if self.roll().is_multiple_of(2) { 1.0 } else { -1.0 };
                     let t = self.secs(3, 9);
@@ -258,17 +322,91 @@ impl Pet {
                 }
             }
             // Awake: sitting a moment first.
-            Doing::Sleep => {
+            Doing::Sleep | Doing::Mess | Doing::Play => {
                 let t = self.secs(3, 6);
                 self.start(Doing::Sit, t);
             }
         }
     }
 
+    /// Its little accident, now if it can (awake, on the floor; `anyway`: asleep too). A chosen
+    /// moment of its own (see `Mess`).
+    pub(super) fn relieve(&mut self, anyway: bool) {
+        if matches!(self.doing, Doing::Walk | Doing::Sit) || (anyway && !matches!(self.doing, Doing::Out { .. } | Doing::Leap { .. } | Doing::Mess | Doing::Play)) {
+            self.patted = None;
+            self.start(Doing::Mess, MESS_LASTS);
+        }
+    }
+
+    /// After its toy, thrown (asleep, it wakes up).
+    pub(super) fn fetch(&mut self) {
+        if !matches!(self.doing, Doing::Out { .. } | Doing::Leap { .. } | Doing::Mess) {
+            self.bats = 2 + self.roll() % 3;
+            self.start(Doing::Fetch, Duration::from_secs(25));
+        }
+    }
+
+    /// To another screen's floor, at `to`, on its way to `then`.
+    fn leap(&mut self, to: Pos2, then: Pos2) {
+        let burrow = (to.y - self.at.y).abs() > LEAP_HIGH;
+        let lasts = if burrow { BURROW_LASTS } else { Duration::from_secs_f32(0.5 + self.at.distance(to) / 1500.0) };
+        self.start(Doing::Leap { from: self.at, to, then, burrow }, lasts);
+    }
+
+    /// In its burrow: how far under the floor (points; above it, a hop): a hop and down, then up and
+    /// out, a hop higher.
+    fn sunk(&self) -> Option<f32> {
+        let Doing::Leap { burrow: true, .. } = self.doing else { return None };
+        let t = (self.since.elapsed().as_secs_f32() / BURROW_LASTS.as_secs_f32()).min(1.0);
+        Some(burrow_at(t))
+    }
+
+    /// Its toy in its mouth.
+    pub(super) fn holds(&self) -> bool {
+        self.doing == Doing::Play && self.breed.kind() == Kind::Dog
+    }
+
+    pub(super) fn kind(&self) -> Kind {
+        self.breed.kind()
+    }
+
+    /// Another one in its place, glad (a hop and a heart).
+    pub(super) fn turn(&mut self, breed: Breed) {
+        self.breed = breed;
+        self.pat();
+    }
+
+    /// The screens one leap away from its own (their numbers): beside it, above, below.
+    fn beside(&self, grounds: &[Rect]) -> Vec<Option<usize>> {
+        ground_of(self.at, grounds).map_or(Vec::new(), |k| beside(k, grounds))
+    }
+
+    /// The screen to leap to next on its way to `to` (its own: there already), two leaps away at most.
+    fn towards(&self, to: Pos2, grounds: &[Rect]) -> Option<usize> {
+        let (here, goal) = (ground_of(self.at, grounds)?, ground_of(to, grounds)?);
+        let near = beside(here, grounds);
+        if here == goal || near.contains(&Some(goal)) {
+            return Some(goal);
+        }
+        near.into_iter().flatten().find(|&k| beside(k, grounds).contains(&Some(goal)))
+    }
+
+    /// Somewhere on another screen, one leap away (none: only one).
+    fn elsewhere(&mut self, grounds: &[Rect]) -> Option<Pos2> {
+        let beside = self.beside(grounds);
+        let g = grounds[(*beside.get((self.roll() % beside.len().max(1) as u64) as usize)?)?];
+        Some(Pos2::new(g.min.x + g.width() * (0.15 + 0.7 * (self.roll() % 100) as f32 / 100.0), g.max.y))
+    }
+
+    /// The screens it's drawn on: those this touches (going from one to the next, both).
+    pub(super) fn reach(&self) -> Rect {
+        Rect::from_min_max(self.at + Vec2::new(-32.0, -48.0), self.at + Vec2::new(32.0, -1.0))
+    }
+
     /// Clicked: a hop and a heart; asleep, it wakes up, sitting.
     pub(super) fn pat(&mut self) {
         self.patted = Some(Instant::now());
-        if matches!(self.doing, Doing::Sleep | Doing::Walk | Doing::Visit) {
+        if matches!(self.doing, Doing::Sleep | Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Play) {
             let t = self.secs(4, 8);
             self.start(Doing::Sit, t);
         }
@@ -280,10 +418,17 @@ impl Pet {
     }
 
     /// A step `dt` seconds on: walking along `floor` (as `matheo_floor` gives it: where it may stand
-    /// in its column, and the floor's height there), turning back at the screens' edges, going to see
-    /// Mathéo standing at `matheo`. How soon to draw it again (seconds).
-    pub(super) fn step(&mut self, dt: f32, floor: &dyn Fn(Pos2) -> (f32, f32), matheo: Option<Pos2>) -> f32 {
+    /// in its column, and the floor's height there), turning back at the screens' edges, leaping to another
+    /// one (`grounds`: each one's) now and then, going to see Mathéo standing at `matheo`, playing
+    /// with its `toy`. How soon to draw it again (seconds).
+    pub(super) fn step(&mut self, dt: f32, floor: &dyn Fn(Pos2) -> (f32, f32), grounds: &[Rect], matheo: Option<Pos2>, mut toy: Option<&mut Toy>) -> f32 {
         let now = Instant::now();
+        if !matches!(self.doing, Doing::Out { .. } | Doing::Leap { .. })
+            && std::mem::take(&mut self.wander)
+            && let Some(to) = self.elsewhere(grounds)
+        {
+            self.start(Doing::Trek(to), TREK_LASTS);
+        }
         match self.doing {
             Doing::Out { from, to } => {
                 let t = (now - self.since).as_secs_f32() / JUMP_LASTS;
@@ -299,7 +444,106 @@ impl Pet {
                 }
                 return 0.0;
             }
-            Doing::Walk | Doing::Visit => {
+            Doing::Leap { from, to, then, burrow } => {
+                let t = (now - self.since).as_secs_f32() / (self.until - self.since).as_secs_f32().max(0.1);
+                if t >= 1.0 {
+                    self.at = to;
+                    if std::mem::take(&mut self.chasing) {
+                        self.start(Doing::Fetch, Duration::from_secs(25));
+                    } else {
+                        self.start(Doing::Trek(then), TREK_LASTS);
+                    }
+                } else {
+                    // On one floor, then on the other (see `sunk`); else an arc over the higher.
+                    self.at = if burrow { if t < 0.5 { from } else { to } } else { from + (to - from) * smooth(t) - Vec2::new(0.0, 60.0 * 4.0 * t * (1.0 - t)) };
+                }
+                return 0.0;
+            }
+            Doing::Play => {
+                self.at.y = floor(self.at - Vec2::new(0.0, 1.0)).1;
+                match toy.as_deref_mut().filter(|t| !t.held()) {
+                    // Its bone in its mouth, gnawing.
+                    Some(toy) if self.breed.kind() == Kind::Dog => {
+                        let t = (now - self.since).as_secs_f32();
+                        toy.at = self.at + Vec2::new(self.face * 14.0, -13.5 + (t * 11.0).sin() * 1.1);
+                        toy.v = Vec2::ZERO;
+                        toy.spin = (t * 5.5).sin() * 0.2;
+                        if now >= self.until {
+                            toy.hit(Vec2::new(self.face * 70.0, -60.0));
+                        }
+                    }
+                    Some(toy) => {
+                        self.face = if toy.at.x < self.at.x { -1.0 } else { 1.0 };
+                        if now >= self.until && self.bats > 0 {
+                            // A bat, and after it again.
+                            self.bats -= 1;
+                            let (far, high) = (170 + self.roll() % 200, 120 + self.roll() % 160);
+                            toy.hit(Vec2::new(self.face * far as f32, -(high as f32)));
+                            self.start(Doing::Fetch, Duration::from_secs(25));
+                        }
+                    }
+                    // Taken from it.
+                    None => self.start(Doing::Sit, Duration::from_secs(3)),
+                }
+            }
+            Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Fetch => {
+                let mut pace = 1.0;
+                if self.doing == Doing::Fetch {
+                    let next = toy.as_deref().filter(|t| !t.held()).and_then(|t| Some((t.at, t.calm(), self.towards(t.at, grounds)?)));
+                    let Some((to, calm, next)) = next else {
+                        // Put away, taken back, or too far: looking.
+                        if let Some(t) = toy.as_deref() {
+                            self.face = if t.at.x < self.at.x { -1.0 } else { 1.0 };
+                        }
+                        self.start(Doing::Sit, Duration::from_secs(3));
+                        return 0.12;
+                    };
+                    let far = ground_of(self.at, grounds) != Some(next);
+                    let land = if far { self.at.x.clamp(grounds[next].min.x + EDGE, (grounds[next].max.x - EDGE).max(grounds[next].min.x + EDGE)) } else { to.x };
+                    let gap = (land - self.at.x).abs();
+                    if gap > 1.0 {
+                        self.face = (land - self.at.x).signum();
+                    }
+                    if far && gap < LEAP_FAR {
+                        let land = Pos2::from(floor(Pos2::new(land, grounds[next].max.y - 1.0)));
+                        self.chasing = true;
+                        self.leap(land, to);
+                        return 0.0;
+                    }
+                    if !far && gap < 18.0 {
+                        if calm {
+                            // Caught.
+                            let t = if self.breed.kind() == Kind::Dog { self.secs(5, 9) } else { Duration::from_millis(550) };
+                            self.start(Doing::Play, t);
+                        }
+                        return 0.0;
+                    }
+                    pace = 3.6;
+                }
+                if let Doing::Trek(to) = self.doing {
+                    // On another screen: walking to where it's the nearest, then a leap; on it: up to
+                    // there, then a rest.
+                    let goal = ground_of(to, grounds);
+                    let far = goal != ground_of(self.at, grounds);
+                    let land = goal.map_or(to.x, |k| if far { self.at.x.clamp(grounds[k].min.x + EDGE, (grounds[k].max.x - EDGE).max(grounds[k].min.x + EDGE)) } else { to.x });
+                    let gap = (land - self.at.x).abs();
+                    if far && gap < LEAP_FAR {
+                        if gap > 1.0 {
+                            self.face = (land - self.at.x).signum();
+                        }
+                        let (x, y) = floor(Pos2::new(land, to.y - 1.0));
+                        let to_land = Pos2::new(x, y);
+                        self.leap(to_land, to);
+                        return 0.0;
+                    }
+                    if gap < 6.0 {
+                        let t = self.secs(5, 12);
+                        self.start(Doing::Sit, t);
+                        return 0.12;
+                    }
+                    self.face = (land - self.at.x).signum();
+                    pace = 1.6;
+                }
                 if self.doing == Doing::Visit {
                     match matheo {
                         Some(m) if (m.x - self.at.x).abs() > 44.0 => self.face = (m.x - self.at.x).signum(),
@@ -313,11 +557,14 @@ impl Pet {
                         None => self.doing = Doing::Walk,
                     }
                 }
-                let x = self.at.x + self.face * self.speed() * dt;
-                let (stand, ground) = floor(Pos2::new(x, self.at.y));
+                let x = self.at.x + self.face * self.speed() * pace * dt;
+                let (stand, ground) = floor(Pos2::new(x, self.at.y - 1.0));
                 if (stand - x).abs() > 0.5 {
                     // An edge: back the other way.
                     self.face = -self.face;
+                    if matches!(self.doing, Doing::Trek(_) | Doing::Fetch) {
+                        self.start(Doing::Walk, Duration::from_secs(3));
+                    }
                 } else {
                     self.stride += (x - self.at.x).abs();
                     self.at.x = x;
@@ -325,18 +572,28 @@ impl Pet {
                 // Up or down a step (the Dock): quickly, not at once.
                 self.at.y += (ground - self.at.y) * (1.0 - (-14.0 * dt).exp());
             }
-            Doing::Sit | Doing::Sleep => {
-                let ground = floor(self.at).1;
+            Doing::Sit | Doing::Sleep | Doing::Mess => {
+                let ground = floor(self.at - Vec2::new(0.0, 1.0)).1;
                 self.at.y = ground;
             }
         }
-        if now >= self.until {
-            self.next(matheo);
+        if now >= self.until && self.doing == Doing::Mess {
+            // Left behind it; off it goes, as if nothing had happened.
+            self.left = Some(self.at - Vec2::new(self.face * 14.0, 0.0));
+            self.start(Doing::Walk, Duration::from_secs(3));
+        } else if now >= self.until {
+            if self.doing == Doing::Play {
+                // Played enough: glad.
+                self.patted = Some(now);
+            }
+            self.next(matheo, grounds, toy.as_deref());
         }
         let hearts = self.patted.is_some_and(|t| t.elapsed().as_secs_f32() < 1.4);
         match self.doing {
             _ if hearts => 0.0,
-            Doing::Walk | Doing::Visit | Doing::Out { .. } => 0.033,
+            Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Out { .. } | Doing::Leap { .. } => 0.033,
+            Doing::Fetch => 0.0,
+            Doing::Mess | Doing::Play => 0.05,
             Doing::Sit => 0.12,
             Doing::Sleep => 0.25,
         }
@@ -348,13 +605,25 @@ impl Pet {
         let pat = self.patted.map(|p| p.elapsed().as_secs_f32()).filter(|&p| p < 1.4);
         let hop = pat.filter(|&p| p < 0.45).map_or(0.0, |p| (p / 0.45 * std::f32::consts::PI).sin() * 9.0);
         let pose = match self.doing {
-            Doing::Out { .. } => Pose::Jump,
-            Doing::Walk | Doing::Visit => Pose::Walk(self.stride / 6.5),
-            Doing::Sit => Pose::Sit,
+            Doing::Out { .. } | Doing::Leap { .. } => Pose::Jump,
+            Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Fetch => Pose::Walk(self.stride / 6.5),
+            Doing::Sit | Doing::Mess | Doing::Play => Pose::Sit,
             Doing::Sleep => Pose::Sleep,
         };
+        // Straining: trembling, its eyes shut.
+        let strain = self.doing == Doing::Mess;
+        let shake = if strain { (t * 45.0).sin() * 0.7 * smooth(t / 0.6) } else { 0.0 };
         let foot = self.at - origin;
-        paint_pet(painter, self.kind, foot, self.face, pose, hop, pat.is_some(), now);
+        let glad = pat.is_some() || strain || self.holds();
+        if let Some(sunk) = self.sunk() {
+            // Its hole, and what is out of it.
+            let open = smooth(t / 0.15) * smooth((BURROW_LASTS.as_secs_f32() - t) / 0.15);
+            painter.add(egui::Shape::ellipse_filled(foot, Vec2::new(21.0, 4.0) * open, Color32::from_rgba_unmultiplied(38, 26, 20, 210)));
+            let out = painter.with_clip_rect(painter.clip_rect().intersect(Rect::everything_above(foot.y + 1.5)));
+            paint_pet(&out, self.breed, foot + Vec2::new(0.0, sunk), self.face, pose, 0.0, glad, now);
+            return;
+        }
+        paint_pet(painter, self.breed, foot + Vec2::new(shake, 0.0), self.face, pose, hop, glad, now);
         if let Some(p) = pat {
             let k = p / 1.4;
             let c = foot + Vec2::new(self.face * 14.0, -44.0 - 26.0 * k);
@@ -377,6 +646,94 @@ impl Pet {
     }
 }
 
+/// How long the pet strains, and how long the broom sweeps (seconds).
+const MESS_LASTS: Duration = Duration::from_millis(2800);
+pub(super) const SWEEP_LASTS: f32 = 1.5;
+
+/// The pet's little accident at `at` and the broom beside it, to be clicked (screen points).
+pub(super) fn mess_rect(at: Pos2) -> Rect {
+    Rect::from_min_max(at + Vec2::new(-14.0, -46.0), at + Vec2::new(40.0, 3.0))
+}
+
+/// The pet's little accident at `at`, `shown` seconds after it was left, smiling, its fumes rising, a
+/// small broom standing beside it; clicked, the broom sweeps it away (`sweep`, seconds since).
+pub(super) fn paint_mess(painter: &egui::Painter, at: Pos2, shown: f32, sweep: Option<f32>, now: f64) {
+    let c = Color32::from_rgb;
+    let t = sweep.unwrap_or(0.0);
+    // Swept: to the left, a little further at each stroke, smaller and smaller.
+    let gone = smooth((t - 0.25) / 0.85);
+    if gone < 1.0 {
+        let k = 1.25 * smooth(shown / 0.3) * (1.0 - gone);
+        let foot = at - Vec2::new(gone * 22.0, 0.0);
+        let oval = |x: f32, y: f32, rx: f32, ry: f32, color: Color32| {
+            painter.add(egui::Shape::ellipse_filled(foot + Vec2::new(x, y) * k, Vec2::new(rx, ry) * k, color));
+        };
+        let (brown, shade, shine) = (c(134, 88, 50), c(104, 66, 36), c(176, 126, 80));
+        oval(0.0, 0.0, 11.0, 2.4, Color32::from_black_alpha(50));
+        for (y, rx, ry) in [(-3.4, 9.5, 3.8), (-8.4, 6.8, 3.4), (-12.6, 4.0, 2.8)] {
+            oval(0.0, y + 0.7, rx, ry, shade);
+            oval(0.0, y, rx, ry, brown);
+            oval(-rx * 0.4, y - ry * 0.35, rx * 0.28, ry * 0.22, shine);
+        }
+        painter.add(egui::Shape::convex_polygon([(-2.6, -13.6), (1.6, -19.0), (2.8, -13.2)].map(|(x, y)| foot + Vec2::new(x, y) * k).to_vec(), brown, Stroke::NONE));
+        // Its face: two shiny eyes, a little smile.
+        for x in [-2.7f32, 2.7] {
+            oval(x, -8.2, 1.7, 2.0, Color32::WHITE);
+            oval(x + 0.2, -7.9, 1.0, 1.3, c(40, 30, 26));
+            oval(x - 0.2, -8.5, 0.4, 0.4, Color32::WHITE);
+        }
+        let smile: Vec<Pos2> = (0..=8)
+            .map(|j| {
+                let a = std::f32::consts::PI * (0.12 + 0.76 * j as f32 / 8.0);
+                foot + Vec2::new(a.cos() * 3.0, -5.0 + a.sin() * 2.2) * k
+            })
+            .collect();
+        painter.add(egui::Shape::line(smile, Stroke::new(1.1 * k, c(48, 28, 18))));
+        // Its fumes: three wavy wisps rising, fading, one after another (gone once swept).
+        let calm = smooth((shown - 0.5) / 0.6) * (1.0 - smooth(t / 0.2));
+        for (j, x) in [-9.0f32, 0.5, 9.5].into_iter().enumerate() {
+            let rise = ((now / 2.6 + j as f64 * 0.37) % 1.0) as f32;
+            let fade = (rise * std::f32::consts::PI).sin() * calm;
+            let base = if j == 1 { -25.0 } else { -16.0 };
+            let wisp: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let h = i as f32 * 1.2;
+                    at + Vec2::new(x + (h * 0.55 + rise * 5.0 + j as f32).sin() * 1.8, base - rise * 9.0 - h)
+                })
+                .collect();
+            painter.add(egui::Shape::line(wisp, Stroke::new(1.5, c(168, 190, 84).gamma_multiply(0.85 * fade))));
+        }
+    }
+    // The broom: leaning beside it, then its strokes over it.
+    let on = smooth(t / 0.25);
+    let stroke = (t * 13.0).sin();
+    let alpha = smooth((shown - 0.4) / 0.3) * (1.0 - smooth((t - 1.15) / 0.35));
+    if alpha > 0.0 {
+        let foot = at + Vec2::new(26.0 - on * (18.0 + 14.0 * gone) + on * stroke * 7.0, 0.0);
+        let (sin, cos) = (0.14 + on * stroke * 0.22).sin_cos();
+        let p = |x: f32, y: f32| foot + Vec2::new(x * cos - y * sin, x * sin + y * cos);
+        let f = |r: u8, g: u8, b: u8| c(r, g, b).gamma_multiply(alpha);
+        painter.line_segment([p(0.0, -12.0), p(0.0, -42.0)], Stroke::new(2.8, f(178, 116, 66)));
+        painter.circle_filled(p(0.0, -42.0), 1.8, f(206, 48, 58));
+        painter.add(egui::Shape::convex_polygon(vec![p(-3.4, -12.0), p(3.4, -12.0), p(7.5, 0.0), p(-7.5, 0.0)], f(240, 200, 98), Stroke::NONE));
+        for x in [-0.55f32, 0.0, 0.55] {
+            painter.line_segment([p(x * 5.0, -8.5), p(x * 8.5, -0.8)], Stroke::new(0.9, f(204, 156, 60)));
+        }
+        painter.line_segment([p(-4.0, -11.0), p(4.0, -11.0)], Stroke::new(2.8, f(206, 48, 58)));
+    }
+    // All clean: a few sparkles.
+    let s = (t - 0.8) / 0.7;
+    if (0.0..1.0).contains(&s) {
+        for (x, y) in [(-10.0f32, -8.0f32), (2.0, -16.0), (12.0, -6.0)] {
+            let r = 3.4 * (s * std::f32::consts::PI).sin();
+            let m = at + Vec2::new(x, y - 6.0 * s);
+            for d in [Vec2::new(r, 0.0), Vec2::new(0.0, r)] {
+                painter.line_segment([m - d, m + d], Stroke::new(1.4, c(255, 224, 120)));
+            }
+        }
+    }
+}
+
 /// How the pet stands.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Pose {
@@ -388,11 +745,63 @@ pub(super) enum Pose {
     Jump,
 }
 
-/// A husky puppy or a kitten (a baby's looks: a big round head, big eyes, a round body, stubby legs) standing at `foot` (between its paws), facing `face` (1 right), `hop`
+/// A breed's coat.
+struct Coat {
+    fur: Color32,
+    /// Its markings (the husky's back, the spots, the stripes), its belly and muzzle, its eyes.
+    dark: Color32,
+    light: Color32,
+    eye: Color32,
+    /// The legs on the far side, the near ones, their paws; the ears; the tail and its tip.
+    far: Color32,
+    leg: Color32,
+    paw: Color32,
+    ear: Color32,
+    tail: Color32,
+    tip: Color32,
+}
+
+fn coat(breed: Breed) -> Coat {
+    let c = Color32::from_rgb;
+    match breed {
+        Breed::Husky => {
+            let (fur, dark, light) = (c(130, 138, 152), c(92, 98, 112), c(244, 245, 248));
+            Coat { fur, dark, light, eye: c(86, 166, 230), far: dark, leg: fur, paw: light, ear: fur, tail: fur, tip: light }
+        }
+        Breed::Golden => {
+            let (fur, dark, light) = (c(234, 186, 108), c(204, 146, 70), c(252, 230, 186));
+            Coat { fur, dark, light, eye: c(150, 92, 48), far: dark, leg: fur, paw: light, ear: dark, tail: fur, tip: light }
+        }
+        Breed::Dalmatian => {
+            let (fur, dark, light) = (c(234, 235, 240), c(54, 54, 62), c(252, 252, 254));
+            Coat { fur, dark, light, eye: c(104, 70, 48), far: c(200, 202, 210), leg: fur, paw: light, ear: dark, tail: fur, tip: dark }
+        }
+        // Black and tan, its paws too (the « bas rouge »).
+        Breed::Beauceron => {
+            let (fur, dark, light) = (c(66, 64, 74), c(44, 43, 51), c(212, 138, 76));
+            Coat { fur, dark, light, eye: c(190, 122, 62), far: dark, leg: fur, paw: light, ear: dark, tail: fur, tip: fur }
+        }
+        Breed::Ginger => {
+            let (fur, dark, light) = (c(238, 152, 70), c(198, 106, 42), c(253, 232, 200));
+            Coat { fur, dark, light, eye: c(120, 192, 92), far: c(214, 128, 56), leg: fur, paw: light, ear: fur, tail: fur, tip: fur }
+        }
+        Breed::Siamese => {
+            let (fur, dark, light) = (c(240, 224, 198), c(104, 76, 64), c(252, 243, 228));
+            Coat { fur, dark, light, eye: c(98, 178, 246), far: c(84, 60, 52), leg: dark, paw: dark, ear: dark, tail: dark, tip: dark }
+        }
+        Breed::Chartreux => {
+            let (fur, dark, light) = (c(128, 140, 162), c(100, 110, 132), c(164, 175, 196));
+            Coat { fur, dark, light, eye: c(244, 172, 56), far: dark, leg: fur, paw: light, ear: fur, tail: fur, tip: fur }
+        }
+    }
+}
+
+/// A puppy or a kitten of `breed` (a baby's looks: a big round head, big eyes, a round body, stubby legs) standing at `foot` (between its paws), facing `face` (1 right), `hop`
 /// points off the floor, `glad` (eyes closed with pleasure).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint_pet(painter: &egui::Painter, kind: Kind, foot: Pos2, face: f32, pose: Pose, hop: f32, glad: bool, now: f64) {
-    let dog = kind == Kind::Dog;
+pub(super) fn paint_pet(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32, pose: Pose, hop: f32, glad: bool, now: f64) {
+    let dog = breed.kind() == Kind::Dog;
+    let Coat { fur, dark, light, eye, far, leg: limb, paw, ear, tail, tip } = coat(breed);
     let at = |x: f32, y: f32| foot + Vec2::new(x * face, y - hop);
     let oval = |x: f32, y: f32, rx: f32, ry: f32, color: Color32| {
         painter.add(egui::Shape::ellipse_filled(at(x, y), Vec2::new(rx, ry), color));
@@ -410,10 +819,13 @@ pub(super) fn paint_pet(painter: &egui::Painter, kind: Kind, foot: Pos2, face: f
             painter.circle_filled(w[1], width / 2.0, color);
         }
     };
-    let (fur, dark, light, eye) = if dog {
-        (Color32::from_rgb(130, 138, 152), Color32::from_rgb(92, 98, 112), Color32::from_rgb(244, 245, 248), Color32::from_rgb(86, 166, 230))
-    } else {
-        (Color32::from_rgb(238, 152, 70), Color32::from_rgb(198, 106, 42), Color32::from_rgb(253, 232, 200), Color32::from_rgb(120, 192, 92))
+    // The dalmatian's spots (x, y, size).
+    let spots = |of: &[(f32, f32, f32)]| {
+        if breed == Breed::Dalmatian {
+            for &(x, y, r) in of {
+                oval(x, y, r, r * 0.85, dark);
+            }
+        }
     };
     let pink = Color32::from_rgb(240, 160, 170);
     let ink = Color32::from_rgb(40, 40, 48);
@@ -426,7 +838,52 @@ pub(super) fn paint_pet(painter: &egui::Painter, kind: Kind, foot: Pos2, face: f
     // little nose, pink cheeks.
     let head = |hx: f32, hy: f32| {
         let h = |x: f32, y: f32| (hx + x, hy + y);
-        if dog {
+        if dog && breed != Breed::Husky {
+            // Soft ears hanging down: the far one behind its head, the near one over it.
+            let flap = |x: f32, y: f32, rx: f32, ry: f32, lean: f32| {
+                let (sin, cos) = lean.sin_cos();
+                let pts: Vec<Pos2> = (0..20)
+                    .map(|k| {
+                        let (s, c) = (k as f32 / 20.0 * std::f32::consts::TAU).sin_cos();
+                        at(hx + x + c * rx * cos - s * ry * sin, hy + y + c * rx * sin + s * ry * cos)
+                    })
+                    .collect();
+                painter.add(egui::Shape::convex_polygon(pts, ear, Stroke::NONE));
+            };
+            let dalmatian = breed == Breed::Dalmatian;
+            if dalmatian {
+                flap(10.2, -5.0, 3.0, 6.0, -0.55);
+            } else {
+                flap(10.5, -3.5, 3.6, 7.0, -0.35);
+            }
+            oval(hx, hy, 12.0, 11.0, fur);
+            spots(&[(hx - 1.5, hy - 7.6, 1.9), (hx + 3.6, hy - 8.2, 1.1)]);
+            if dalmatian {
+                // White on white: its muzzle shaded under, its nose in the middle of it, a little
+                // smile on each side.
+                oval(hx + 4.6, hy + 6.2, 5.6, 3.9, Color32::from_rgb(210, 213, 224));
+                oval(hx + 4.6, hy + 5.8, 5.4, 3.7, light);
+                painter.line_segment([at(hx + 5.4, hy + 5.0), at(hx + 5.4, hy + 7.4)], Stroke::new(0.8, ink));
+                for side in [-1.0f32, 1.0] {
+                    curve(&[(hx + 5.4, hy + 7.4), (hx + 5.4 + side * 1.2, hy + 9.0), (hx + 5.4 + side * 2.4, hy + 7.0)], 0.8, ink);
+                }
+                oval(hx + 5.4, hy + 4.5, 2.1, 1.4, ink);
+            } else {
+                oval(hx + 4.8, hy + 5.6, 5.4, 3.6, light);
+                oval(hx + 8.4, hy + 4.2, 2.0, 1.5, ink);
+                painter.line_segment([at(hx + 7.6, hy + 7.4), at(hx + 5.8, hy + 7.0)], Stroke::new(1.0, ink));
+            }
+            if breed == Breed::Beauceron {
+                // Its tan eyebrows.
+                oval(hx - 3.0, hy - 5.2, 1.7, 1.2, light);
+                oval(hx + 4.4, hy - 5.4, 1.7, 1.2, light);
+            }
+            if dalmatian {
+                flap(-11.0, -2.5, 3.5, 7.0, 0.5);
+            } else {
+                flap(-10.0, -0.5, 3.8, 7.8, 0.3);
+            }
+        } else if dog {
             // Small rounded ears, folded back asleep.
             let (e1, e2) = if sleeping { ((-12.0, -5.0), (11.0, -7.0)) } else { ((-8.0, -15.0), (7.0, -15.5)) };
             tri(h(-9.5, -4.0), h(e1.0, e1.1), h(-2.5, -10.0), fur);
@@ -446,16 +903,24 @@ pub(super) fn paint_pet(painter: &egui::Painter, kind: Kind, foot: Pos2, face: f
             painter.line_segment([at(hx + 7.6, hy + 7.4), at(hx + 5.8, hy + 7.0)], Stroke::new(1.0, ink));
         } else {
             let (e1, e2) = if sleeping { ((-12.0, -8.0), (11.0, -9.0)) } else { ((-8.0, -15.0), (8.0, -15.0)) };
-            tri(h(-10.5, -2.0), h(e1.0, e1.1), h(-2.0, -9.5), fur);
-            tri(h(2.0, -10.0), h(e2.0, e2.1), h(10.5, -2.5), fur);
+            tri(h(-10.5, -2.0), h(e1.0, e1.1), h(-2.0, -9.5), ear);
+            tri(h(2.0, -10.0), h(e2.0, e2.1), h(10.5, -2.5), ear);
             tri(h(-8.5, -4.5), h(e1.0 + 0.8, e1.1 + 4.0), h(-3.5, -8.5), pink);
             tri(h(3.5, -9.0), h(e2.0 - 0.6, e2.1 + 4.0), h(8.5, -4.5), pink);
             oval(hx, hy, 11.5, 10.5, fur);
-            for k in 0..3 {
-                let x = -2.5 + k as f32 * 2.5;
-                painter.line_segment([at(hx + x, hy - 10.0), at(hx + x * 0.8, hy - 6.5)], Stroke::new(1.3, dark));
+            if breed == Breed::Ginger {
+                for k in 0..3 {
+                    let x = -2.5 + k as f32 * 2.5;
+                    painter.line_segment([at(hx + x, hy - 10.0), at(hx + x * 0.8, hy - 6.5)], Stroke::new(1.3, dark));
+                }
             }
-            oval(hx + 2.5, hy + 5.0, 4.6, 3.0, light);
+            if breed == Breed::Siamese {
+                // Its dark mask, softly edged.
+                oval(hx + 1.5, hy + 2.8, 8.6, 6.6, Color32::from_rgb(176, 146, 124));
+                oval(hx + 1.8, hy + 3.2, 7.4, 5.6, dark);
+            } else {
+                oval(hx + 2.5, hy + 5.0, 4.6, 3.0, light);
+            }
             tri(h(3.2, 3.0), h(5.4, 3.0), h(4.3, 4.6), pink);
             for dy in [4.4f32, 6.2] {
                 painter.line_segment([at(hx + 7.5, hy + dy), at(hx + 14.5, hy + dy - 1.0 + (dy - 4.4) * 0.9)], Stroke::new(0.7, Color32::from_rgb(120, 90, 70)));
@@ -465,14 +930,18 @@ pub(super) fn paint_pet(painter: &egui::Painter, kind: Kind, foot: Pos2, face: f
         oval(hx - 5.5, hy + 5.0, 2.3, 1.4, blush);
         // Its eyes: big and shiny (looking ahead), closed asleep, happy arcs when glad.
         let r = if dog { 3.3 } else { 3.6 };
-        for (x, y) in [(-3.0, 0.8), (4.2, 0.5)] {
+        // Closed, light on a dark face.
+        let lid = if matches!(breed, Breed::Beauceron | Breed::Siamese) { Color32::from_rgb(246, 226, 200) } else { ink };
+        // The dalmatian's all black, on each side of its nose.
+        let (r, eye, eyes) = if breed == Breed::Dalmatian { (2.9, ink, [(-2.6, 0.3), (7.0, 0.0)]) } else { (r, eye, [(-3.0, 0.8), (4.2, 0.5)]) };
+        for (x, y) in eyes {
             let c = at(hx + x, hy + y);
             if sleeping {
                 let pts: Vec<Pos2> = (0..=6).map(|k| c + Vec2::angled(std::f32::consts::PI * (k as f32 / 6.0)) * r * 0.8).collect();
-                painter.add(egui::Shape::line(pts, Stroke::new(1.3, ink)));
+                painter.add(egui::Shape::line(pts, Stroke::new(1.3, lid)));
             } else if glad {
                 let pts: Vec<Pos2> = (0..=6).map(|k| c + Vec2::angled(std::f32::consts::PI * (1.0 + k as f32 / 6.0)) * r * 0.9).collect();
-                painter.add(egui::Shape::line(pts, Stroke::new(1.5, ink)));
+                painter.add(egui::Shape::line(pts, Stroke::new(1.5, lid)));
             } else {
                 painter.circle_filled(c, r, eye);
                 painter.circle_filled(c + Vec2::new(face * 0.4, 0.2), r * 0.7, ink);
@@ -494,91 +963,182 @@ pub(super) fn paint_pet(painter: &egui::Painter, kind: Kind, foot: Pos2, face: f
                 _ => (0.0, 1.0),
             };
             // Its legs, the far ones darker; a trot (diagonal pairs together); tucked in the air.
-            let far = if dog { dark } else { Color32::from_rgb(214, 128, 56) };
             leg(-6.0 + tuck * 2.0, s - tuck, far, far);
             leg(7.5 - tuck * 2.0, -s + tuck, far, far);
             // Its little tail: a fluffy curl (the dog's, wagging), up and swaying (the cat's).
             if dog {
-                curve(&[(-9.0, -12.0), (-17.0, -18.0 + wag * 2.0), (-11.0, -22.0 + wag * 1.5)], 5.6, fur);
-                painter.circle_filled(at(-11.0, -22.0 + wag * 1.5), 2.8, light);
+                curve(&[(-9.0, -12.0), (-17.0, -18.0 + wag * 2.0), (-11.0, -22.0 + wag * 1.5)], 5.6, tail);
+                painter.circle_filled(at(-11.0, -22.0 + wag * 1.5), 2.8, tip);
             } else {
-                curve(&[(-8.0, -11.0), (-16.0, -16.0), (-14.0 + wag * 1.5, -26.0)], 4.6, fur);
+                curve(&[(-8.0, -11.0), (-16.0, -16.0), (-14.0 + wag * 1.5, -26.0)], 4.6, tail);
             }
             // A round little body.
             oval(0.0, -11.0, if dog { 11.5 } else { 10.5 }, 7.5, fur);
             oval(1.0, -8.5, if dog { 8.5 } else { 7.5 }, 3.8, light);
-            if dog {
+            spots(&[(-6.5, -13.5, 1.9), (-1.5, -16.0, 1.6), (-3.0, -11.0, 1.2), (3.5, -12.5, 1.5)]);
+            if breed == Breed::Husky {
                 oval(-1.5, -15.5, 7.5, 2.6, dark);
-            } else {
+            } else if breed == Breed::Ginger {
                 for x in [-5.5f32, -1.5] {
                     painter.line_segment([at(x, -17.5), at(x + 1.0, -13.5)], Stroke::new(1.6, dark));
                 }
             }
-            leg(-8.5 + tuck * 2.0, -s - tuck, fur, light);
-            leg(5.0 - tuck * 2.0, s + tuck, fur, light);
+            leg(-8.5 + tuck * 2.0, -s - tuck, limb, paw);
+            leg(5.0 - tuck * 2.0, s + tuck, limb, paw);
             head(9.5, -23.0);
         }
         Pose::Sit => {
             // Its tail along the floor, its tip moving.
             if dog {
-                curve(&[(-8.0, -3.0), (-16.0, -2.0), (-15.0, -8.0 + wag * 2.5)], 5.6, fur);
-                painter.circle_filled(at(-15.0, -8.0 + wag * 2.5), 2.8, light);
+                curve(&[(-8.0, -3.0), (-16.0, -2.0), (-15.0, -8.0 + wag * 2.5)], 5.6, tail);
+                painter.circle_filled(at(-15.0, -8.0 + wag * 2.5), 2.8, tip);
             } else {
-                curve(&[(-7.0, -3.0), (-15.0, -2.0), (-15.0 + wag * 2.0, -12.0)], 4.6, fur);
+                curve(&[(-7.0, -3.0), (-15.0, -2.0), (-15.0 + wag * 2.0, -12.0)], 4.6, tail);
             }
             oval(-3.5, -6.5, 8.0, 6.5, fur);
             oval(0.0, -13.0, 8.5, 9.5, fur);
             oval(3.0, -11.5, 4.5, 6.5, light);
+            spots(&[(-7.5, -6.5, 2.0), (-4.5, -11.5, 1.6), (-3.0, -4.5, 1.2)]);
             for x in [2.0f32, 6.5] {
-                painter.line_segment([at(x, -10.0), at(x, -2.0)], Stroke::new(if dog { 5.4 } else { 4.8 }, fur));
-                oval(x + 0.6, -1.5, 3.1, 2.1, light);
+                painter.line_segment([at(x, -10.0), at(x, -2.0)], Stroke::new(if dog { 5.4 } else { 4.8 }, limb));
+                oval(x + 0.6, -1.5, 3.1, 2.1, paw);
             }
-            oval(-0.5, -1.6, 4.0, 2.0, light);
+            oval(-0.5, -1.6, 4.0, 2.0, paw);
             head(4.5, -27.0);
         }
         Pose::Sleep => {
             oval(0.0, -6.5, 13.5, 6.5, fur);
-            if dog {
+            spots(&[(-8.0, -7.0, 2.0), (-3.5, -10.0, 1.6), (-3.5, -5.0, 1.3)]);
+            if breed == Breed::Husky {
                 oval(-2.0, -9.5, 8.0, 2.6, dark);
-            } else {
+            } else if breed == Breed::Ginger {
                 for x in [-6.0f32, -2.0] {
                     painter.line_segment([at(x, -12.0), at(x + 1.0, -8.5)], Stroke::new(1.6, dark));
                 }
             }
             // Its tail around its front, its head on its paws; breathing slowly.
-            curve(&[(-13.0, -4.0), (-3.0, 3.0), (10.0, -1.5)], if dog { 5.6 } else { 4.6 }, fur);
+            curve(&[(-13.0, -4.0), (-3.0, 3.0), (10.0, -1.5)], if dog { 5.6 } else { 4.6 }, tail);
             if dog {
-                painter.circle_filled(at(10.0, -1.5), 2.8, light);
+                painter.circle_filled(at(10.0, -1.5), 2.8, tip);
             }
-            oval(11.0, -2.0, 4.5, 2.2, light);
+            oval(11.0, -2.0, 4.5, 2.2, paw);
             let breathe = ((now as f32) * 1.6).sin() * 0.6;
             head(9.5, -10.5 - breathe);
         }
     }
 }
 
-/// Debug builds, `MATHEO_GALLERY=1`: the puppy and the kitten in each of their poses, and the parcel
+/// Debug builds, `MATHEO_GALLERY=1`: each puppy, and each kitten beside it, in each of their poses, and the parcel
 /// shut and opening, below the antics.
 pub(super) fn paint_pet_gallery(painter: &egui::Painter, area: Rect, now: f64) {
     let step = 90.0;
     let left = area.min.x + 90.0;
     let y = area.min.y + 130.0;
-    painter.rect_filled(Rect::from_min_max(Pos2::new(left - step / 2.0, y - 80.0), Pos2::new(left + step * 5.5, y + 150.0)), 14.0, Color32::from_rgba_unmultiplied(30, 32, 40, 200));
+    painter.rect_filled(Rect::from_min_max(Pos2::new(left - step / 2.0, y - 80.0), Pos2::new(left + step * 10.5, y + 220.0)), 14.0, Color32::from_rgba_unmultiplied(30, 32, 40, 200));
     let poses = [(Pose::Walk(now as f32 * 8.0), false), (Pose::Sit, false), (Pose::Sit, true), (Pose::Sleep, false), (Pose::Jump, false)];
-    for (row, kind) in [Kind::Dog, Kind::Cat].into_iter().enumerate() {
+    for breed in Breed::ALL {
+        let block = usize::from(breed.kind() == Kind::Cat);
+        let row = Breed::ALL.iter().filter(|b| b.kind() == breed.kind()).position(|&b| b == breed).unwrap_or(0);
         for (k, (pose, glad)) in poses.into_iter().enumerate() {
-            let foot = Pos2::new(left + step * k as f32, y + row as f32 * 70.0);
-            paint_pet(painter, kind, foot, if k % 2 == 0 { 1.0 } else { -1.0 }, pose, 0.0, glad, now);
+            let foot = Pos2::new(left + step * (k + block * 5) as f32, y + row as f32 * 70.0);
+            paint_pet(painter, breed, foot, if k % 2 == 0 { 1.0 } else { -1.0 }, pose, 0.0, glad, now);
         }
     }
     let t = (now % 3.0) as f32;
-    paint_gift(painter, Pos2::new(left + step * 5.0, y), t + 1.0, None);
-    paint_gift(painter, Pos2::new(left + step * 5.0, y + 70.0), 0.0, Some(t * 0.7));
+    paint_gift(painter, Pos2::new(left + step * 10.0, y), t + 1.0, None);
+    paint_gift(painter, Pos2::new(left + step * 10.0, y + 70.0), 0.0, Some(t * 0.7));
 }
 
 #[cfg(test)]
 mod tests {
     use chrono::NaiveDate;
+    use super::{Breed, Doing, Pet, Pos2, Rect, ground_of};
+    use std::time::{Duration, Instant};
+
+    /// Off from `at` to another screen: where it is once there.
+    fn trekked(grounds: &[Rect], at: Pos2, to: Pos2) -> Pos2 {
+        let mut pet = Pet::new(Breed::Husky, at, 1.0);
+        pet.start(Doing::Trek(to), Duration::from_secs(600));
+        for _ in 0..4000 {
+            pet.step(0.05, &|p| super::matheo_floor(p, grounds, None), grounds, None, None);
+            match &mut pet.doing {
+                // The leap over at once (its time is the clock's).
+                Doing::Leap { .. } => pet.until = pet.since + Duration::from_nanos(1),
+                Doing::Trek(_) => pet.until = Instant::now() + Duration::from_secs(600),
+                _ => break,
+            }
+            if matches!(pet.doing, Doing::Leap { .. }) {
+                pet.since = Instant::now() - Duration::from_secs(1);
+            }
+        }
+        pet.at
+    }
+
+    #[test]
+    fn a_leap_beside_a_burrow_above() {
+        let mut pet = Pet::new(Breed::Ginger, Pos2::new(1700.0, 0.0), 1.0);
+        pet.leap(Pos2::new(1840.0, -88.0), Pos2::new(2500.0, -88.0));
+        assert!(matches!(pet.doing, Doing::Leap { burrow: false, .. }) && pet.sunk().is_none());
+        pet.leap(Pos2::new(1700.0, 1107.0), Pos2::new(900.0, 1107.0));
+        assert!(matches!(pet.doing, Doing::Leap { burrow: true, .. }) && pet.sunk().is_some());
+        // Down out of sight where it goes from one screen to the other, on the floor at both ends, no jump.
+        assert_eq!(super::burrow_at(0.5), super::DEEP);
+        assert!(super::burrow_at(0.0).abs() < 0.1 && super::burrow_at(1.0).abs() < 0.1);
+        assert!((0..200).all(|k| (super::burrow_at(k as f32 / 200.0) - super::burrow_at((k + 1) as f32 / 200.0)).abs() < 4.0));
+    }
+
+    #[test]
+    fn it_runs_after_its_toy() {
+        let below = Rect::from_min_max(Pos2::new(0.0, 37.0), Pos2::new(1700.0, 1100.0));
+        let above = Rect::from_min_max(Pos2::new(-100.0, -1080.0), Pos2::new(1800.0, 0.0));
+        let grounds = [below, above];
+        let floor = |p: Pos2| super::matheo_floor(p, &grounds, None);
+        for breed in [Breed::Husky, Breed::Ginger] {
+            // Thrown on its screen, then on the one above.
+            for y in [1090.0, -10.0] {
+                let mut pet = Pet::new(breed, Pos2::new(300.0, 1100.0), 1.0);
+                let mut toy = super::Toy::new(Pos2::new(1200.0, y));
+                pet.fetch();
+                for _ in 0..3000 {
+                    pet.step(0.02, &floor, &grounds, None, Some(&mut toy));
+                    toy.step(0.02, pet.kind(), &floor);
+                    if matches!(pet.doing, Doing::Leap { .. }) {
+                        pet.since = Instant::now() - Duration::from_secs(1);
+                        pet.until = pet.since + Duration::from_nanos(1);
+                    }
+                    if pet.doing == Doing::Play {
+                        break;
+                    }
+                }
+                assert_eq!(pet.doing, Doing::Play, "{breed:?} {y}");
+                assert!((pet.at - toy.at).length() < 20.0, "{breed:?} {y}: {:?} {:?}", pet.at, toy.at);
+                // Taken from it: it sits.
+                toy.grab(toy.at);
+                pet.step(0.02, &floor, &grounds, None, Some(&mut toy));
+                assert_eq!(pet.doing, Doing::Sit);
+            }
+        }
+    }
+
+    #[test]
+    fn it_leaps_to_the_other_screens() {
+        // A laptop under three screens, as on a desk.
+        let rect = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(Pos2::new(x, y), super::Vec2::new(w, h));
+        let grounds = [rect(0.0, 37.0, 1710.0, 1070.0), rect(-121.0, -1080.0, 1920.0, 1080.0), rect(1799.0, -1080.0, 1920.0, 1080.0), rect(-2041.0, -1168.0, 1920.0, 1080.0)];
+        let on = |k: usize| Pos2::new(grounds[k].center().x, grounds[k].max.y);
+        for (from, to) in [(0, 1), (1, 0), (0, 2), (2, 0), (0, 3), (3, 0), (1, 2), (3, 1)] {
+            let end = trekked(&grounds, on(from), on(to));
+            assert!((end - on(to)).length() < 8.0, "{from} to {to}: {end:?}");
+        }
+        // Always one leap away; alone, nowhere.
+        let mut pet = Pet::new(Breed::Ginger, on(3), 1.0);
+        for _ in 0..50 {
+            let to = pet.elsewhere(&grounds).unwrap();
+            assert!(matches!(ground_of(to, &grounds), Some(0 | 1)), "{to:?}");
+        }
+        pet.at = on(0);
+        assert!(pet.elsewhere(&grounds[..1]).is_none());
+    }
 
     #[test]
     fn his_gift_only_this_christmas() {
