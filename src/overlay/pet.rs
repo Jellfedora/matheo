@@ -259,7 +259,9 @@ enum Doing {
 
 /// Bringing Mathéo back: how fast it runs (times its walk), how far from his foot it takes his leaf
 /// (on the side of his place), how long it may run before giving up.
-const RESCUE_RUN: f32 = 2.6;
+const RESCUE_RUN: f32 = 10.0;
+/// One bound of its gallop (points).
+const BOUND: f32 = 95.0;
 const RESCUE_STAND: f32 = 62.0;
 const RESCUE_TRIES: Duration = Duration::from_secs(40);
 /// Towing him: tipping him over towards it first (seconds), then pulling (points a second, about).
@@ -424,10 +426,16 @@ impl Pet {
     /// bring him back (the puppy only: the kitten watches; asleep, it wakes up). Taken or not.
     pub(super) fn rescue(&mut self, home: Pos2, matheo: Pos2, grounds: &[Rect]) -> bool {
         let same = ground_of(home, grounds).is_some() && ground_of(home, grounds) == ground_of(matheo, grounds);
-        if self.breed.kind() != Kind::Dog || !same || matches!(self.doing, Doing::Out { .. } | Doing::Leap { .. }) {
+        if self.breed.kind() != Kind::Dog || !same {
             return false;
         }
         self.patted = None;
+        if matches!(self.doing, Doing::Out { .. } | Doing::Leap { .. }) {
+            // In the air: as soon as it lands.
+            self.chasing = false;
+            self.rescuing = Some(home.x);
+            return true;
+        }
         self.start(Doing::Rescue { home: home.x }, RESCUE_TRIES);
         true
     }
@@ -435,6 +443,7 @@ impl Pet {
     /// Mathéo taken back with the mouse: it lets go, sitting (his place kept, to bring him back to
     /// once thrown again).
     pub(super) fn call_off(&mut self) {
+        self.rescuing = None;
         if matches!(self.doing, Doing::Rescue { .. } | Doing::Tow { .. }) {
             self.tug_reach = 0.0;
             let t = self.secs(4, 8);
@@ -465,7 +474,7 @@ impl Pet {
         if (Instant::now() - self.since).as_secs_f32() >= TOW_TIP {
             self.at.x = bite.x - self.face * MOUTH.x;
         }
-        self.tug_reach = (bite.y - (self.at.y + MOUTH.y)).clamp(-14.0, 8.0);
+        self.tug_reach = (bite.y - (self.at.y + MOUTH.y)).clamp(-5.0, 8.0);
     }
 
     /// To another screen's floor, at `to`, on its way to `then`.
@@ -607,7 +616,7 @@ impl Pet {
     /// Another one in its place, glad (a hop and a heart).
     pub(super) fn turn(&mut self, breed: Breed) {
         self.breed = breed;
-        if breed.kind() == Kind::Cat && matches!(self.doing, Doing::Rescue { .. } | Doing::Tow { .. }) {
+        if breed.kind() == Kind::Cat && (self.rescuing.is_some() || matches!(self.doing, Doing::Rescue { .. } | Doing::Tow { .. })) {
             // The kitten doesn't bring Mathéo back.
             self.give_up();
         }
@@ -676,6 +685,9 @@ impl Pet {
                     self.patted = Some(now);
                     let t = self.secs(3, 5);
                     self.start(Doing::Sit, t);
+                    if let Some(home) = self.rescuing.take() {
+                        self.start(Doing::Rescue { home }, RESCUE_TRIES);
+                    }
                 } else {
                     let y = from.y + (ground - from.y) * t - JUMP_HIGH * 4.0 * t * (1.0 - t);
                     self.at = Pos2::new(from.x + (to - from.x) * t, y);
@@ -847,7 +859,10 @@ impl Pet {
                     land
                 };
                 self.face = (to - self.at.x).signum();
-                let x = self.at.x + self.face * (self.speed() * RESCUE_RUN * dt).min((to - self.at.x).abs());
+                // Flat out, a moment to get going, slowing down as it gets there.
+                let gap = (to - self.at.x).abs();
+                let going = 0.3 + 0.7 * smooth((now - self.since).as_secs_f32() / 0.35);
+                let x = self.at.x + self.face * ((self.speed() * RESCUE_RUN * going).min(90.0 + gap * 5.0) * dt).min(gap);
                 let (stand, ground) = floor(Pos2::new(x, self.at.y - 1.0));
                 if (stand - x).abs() > 0.5 {
                     // An edge between it and him.
@@ -908,7 +923,8 @@ impl Pet {
         let hop = pat.filter(|&p| p < 0.45).map_or(0.0, |p| (p / 0.45 * std::f32::consts::PI).sin() * 9.0);
         let pose = match self.doing {
             Doing::Out { .. } | Doing::Leap { .. } => Pose::Jump,
-            Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Fetch | Doing::Rescue { .. } => Pose::Walk(self.stride / 6.5),
+            Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Fetch => Pose::Walk(self.stride / 6.5),
+            Doing::Rescue { .. } => Pose::Run(self.stride / BOUND * std::f32::consts::TAU),
             // Backwards: its legs the other way.
             Doing::Tow { .. } => Pose::Tug(-self.stride / 4.0, self.tug_reach),
             Doing::Sit | Doing::Mess | Doing::Play => Pose::Sit,
@@ -930,6 +946,9 @@ impl Pet {
         if self.doing == Doing::Play {
             let (pose, turn, high, aside, joy) = self.madness();
             paint_pet_turned(painter, self.breed, foot + Vec2::new(aside, 0.0), self.face, pose, high, joy, now, turn);
+        } else if let Pose::Run(phase) = pose {
+            // Off the floor stretched out, rocking from its back legs to its front ones.
+            paint_pet_turned(painter, self.breed, foot, self.face, pose, phase.sin().max(0.0) * 7.0, false, now, -phase.cos() * 0.13);
         } else {
             paint_pet(painter, self.breed, foot + Vec2::new(shake, 0.0), self.face, pose, hop, glad, now);
         }
@@ -1064,6 +1083,8 @@ pub(super) enum Pose {
     Sleep,
     /// In the air, out of the parcel.
     Jump,
+    /// At a gallop, at this point of its bound (radians): stretched out, then gathered.
+    Run(f32),
     /// Pulling Mathéo by a leaf, backwards: its legs at this step (radians), its head raised or
     /// lowered (points, down positive).
     Tug(f32, f32),
@@ -1298,8 +1319,10 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
         oval(toe.0 + 0.6, toe.1, 3.1, 2.1, paw);
     };
     match pose {
-        Pose::Walk(_) | Pose::Jump | Pose::Tug(..) => {
+        Pose::Walk(_) | Pose::Jump | Pose::Run(_) | Pose::Tug(..) => {
             let (s, tuck) = match pose {
+                // Its back legs together, its front ones together.
+                Pose::Run(phase) => (0.0, 1.5 * phase.sin()),
                 Pose::Walk(phase) | Pose::Tug(phase, _) => (phase.sin(), 0.0),
                 _ => (0.0, 1.0),
             };
@@ -1509,6 +1532,20 @@ mod tests {
             }
             assert_eq!(pet.towed, Some(true), "from {start}, thrown to {thrown}: he is at {m:?}");
             assert!((m.x - home.x).abs() < 1.0, "{m:?}");
+        }
+        // Thrown while it leaps to another screen: once landed, unless he's caught meanwhile.
+        for caught in [false, true] {
+            let mut pet = Pet::new(Breed::Husky, Pos2::new(1650.0, 1100.0), 1.0);
+            pet.leap(Pos2::new(1750.0, 1100.0), Pos2::new(1900.0, 1100.0));
+            assert!(pet.rescue(home, Pos2::new(1400.0, 1100.0), &grounds));
+            assert!(matches!(pet.doing, Doing::Leap { .. }));
+            if caught {
+                pet.call_off();
+            }
+            pet.since = Instant::now() - Duration::from_secs(5);
+            pet.until = pet.since + Duration::from_secs(1);
+            pet.step(0.02, &floor, &grounds, Some(Pos2::new(1400.0, 1100.0)), None);
+            assert_eq!(matches!(pet.doing, Doing::Rescue { .. }), !caught);
         }
         // Changed for the kitten on the way: it lets go.
         let mut pet = Pet::new(Breed::Husky, Pos2::new(300.0, 1100.0), 1.0);
