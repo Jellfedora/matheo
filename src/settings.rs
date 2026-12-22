@@ -144,7 +144,7 @@ impl Mess {
     const DAYS: u64 = 2;
     const OUT_OF: u64 = 5;
     /// Not more than that left lying.
-    const MOST: usize = 20;
+    const MOST: usize = 10;
 
     /// A new day (`today`): one to come or not, by lot (`roll`).
     /// Whether anything changed.
@@ -284,6 +284,11 @@ mod tests {
             mess.due
         };
         assert_eq!((0..5).filter(|&roll| due(roll)).count(), 2, "two days in five");
+        // Ten lying at most.
+        let mut full = Mess { lying: vec![(0.0, 0.0); 10], ..Default::default() };
+        assert!(full.draw("2026-12-22", 0) && !full.due);
+        full.lying.pop();
+        assert!(full.draw("2026-12-23", 0) && full.due);
     }
 
     #[test]

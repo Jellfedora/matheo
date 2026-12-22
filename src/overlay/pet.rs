@@ -192,6 +192,43 @@ fn beside(k: usize, grounds: &[Rect]) -> Vec<Option<usize>> {
     (0..grounds.len()).filter(|&j| j != k && grounds[j].min.x - h.max.x < LEAP_FAR && h.min.x - grounds[j].max.x < LEAP_FAR).map(Some).collect()
 }
 
+/// How long it goes mad with its toy (seconds), then a nap.
+const MAD_LASTS: f32 = 15.0;
+
+/// What it does with its toy, one after another, as cats do (and dogs).
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Move {
+    /// Low, its behind wiggling, eyeing it; then on it in a bound, and it flies off; after it.
+    Stalk,
+    Pounce { from: f32, to: f32 },
+    Chase,
+    /// On its back, juggling it with its paws.
+    Back,
+    /// Thrown up, caught in a somersault.
+    Toss,
+    /// After its own tail.
+    Spin,
+    /// To and fro as fast as it can, the yarn on its head, the bone in its mouth.
+    Zoom { home: f32 },
+    /// The puppy: shaking its bone madly.
+    Shake,
+}
+
+impl Move {
+    fn lasts(self) -> f32 {
+        match self {
+            Move::Stalk => 0.9,
+            Move::Pounce { .. } => 0.45,
+            Move::Chase => f32::MAX,
+            Move::Back => 3.2,
+            Move::Toss => 1.3,
+            Move::Spin => 1.5,
+            Move::Zoom { .. } => 2.6,
+            Move::Shake => 1.8,
+        }
+    }
+}
+
 /// What the pet is doing.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Doing {
@@ -209,7 +246,7 @@ enum Doing {
     Sleep,
     /// Its little accident, straining.
     Mess,
-    /// Running after its toy; at it (the puppy gnawing its bone, the kitten about to bat its yarn).
+    /// Running after its toy; gone mad with it (see `Move`).
     Fetch,
     Play,
 }
@@ -233,9 +270,12 @@ pub(super) struct Pet {
     pub(super) left: Option<Pos2>,
     /// Asked to go to another screen (its demo).
     pub(super) wander: bool,
-    /// Leaping after its toy; how many times yet the kitten bats it.
+    /// Leaping after its toy.
     chasing: bool,
-    bats: u64,
+    /// Mad with its toy: for how long, what it does and since when (seconds), what comes next.
+    mad: f32,
+    act: (Move, f32),
+    bag: Vec<Move>,
     seed: u64,
 }
 
@@ -251,7 +291,7 @@ impl Pet {
     pub(super) fn new(breed: Breed, at: Pos2, face: f32) -> Self {
         let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(7, |d| d.as_nanos() as u64) | 1;
         let now = Instant::now();
-        Self { breed, at, face, doing: Doing::Sit, since: now, until: now + Duration::from_secs(4), stride: 0.0, patted: None, left: None, wander: false, chasing: false, bats: 0, seed }
+        Self { breed, at, face, doing: Doing::Sit, since: now, until: now + Duration::from_secs(4), stride: 0.0, patted: None, left: None, wander: false, chasing: false, mad: 0.0, act: (Move::Stalk, 0.0), bag: Vec::new(), seed }
     }
 
     fn roll(&mut self) -> u64 {
@@ -309,7 +349,7 @@ impl Pet {
                     self.start(Doing::Visit, Duration::from_secs(30));
                 } else if r < 40 && let Some(to) = self.elsewhere(grounds) {
                     self.start(Doing::Trek(to), TREK_LASTS);
-                } else if r < 58 && toy.is_some_and(|t| t.calm() && self.towards(t.at, grounds).is_some()) {
+                } else if r < 50 && toy.is_some_and(|t| t.calm() && self.towards(t.at, grounds).is_some()) {
                     // Its toy, by itself.
                     self.fetch();
                 } else if r < 88 {
@@ -341,7 +381,6 @@ impl Pet {
     /// After its toy, thrown (asleep, it wakes up).
     pub(super) fn fetch(&mut self) {
         if !matches!(self.doing, Doing::Out { .. } | Doing::Leap { .. } | Doing::Mess) {
-            self.bats = 2 + self.roll() % 3;
             self.start(Doing::Fetch, Duration::from_secs(25));
         }
     }
@@ -361,9 +400,121 @@ impl Pet {
         Some(burrow_at(t))
     }
 
-    /// Its toy in its mouth.
+    /// Its toy in its mouth, on its paws, on its head (not flying or rolling on its own).
     pub(super) fn holds(&self) -> bool {
-        self.doing == Doing::Play && self.breed.kind() == Kind::Dog
+        self.doing == Doing::Play && !matches!(self.act.0, Move::Stalk | Move::Pounce { .. } | Move::Chase)
+    }
+
+    /// Its next move with its toy: each once, in any order, then again.
+    fn next_move(&mut self) {
+        if self.bag.is_empty() {
+            self.bag = vec![Move::Back, Move::Toss, Move::Spin, Move::Zoom { home: 0.0 }, if self.kind() == Kind::Dog { Move::Shake } else { Move::Stalk }];
+            for k in (1..self.bag.len()).rev() {
+                let j = (self.roll() % (k as u64 + 1)) as usize;
+                self.bag.swap(k, j);
+            }
+        }
+        let next = match self.bag.pop() {
+            Some(Move::Zoom { .. }) => Move::Zoom { home: self.at.x },
+            next => next.unwrap_or(Move::Back),
+        };
+        self.act = (next, 0.0);
+    }
+
+    /// Mad with its `toy`, `dt` seconds on.
+    fn go_mad(&mut self, dt: f32, floor: &dyn Fn(Pos2) -> (f32, f32), toy: &mut Toy) {
+        self.mad += dt;
+        self.act.1 += dt;
+        let (what, t) = self.act;
+        let done = t >= what.lasts();
+        let to_toy = if toy.at.x < self.at.x { -1.0 } else { 1.0 };
+        let mut x = self.at.x;
+        match what {
+            Move::Stalk => {
+                self.face = to_toy;
+                if done {
+                    self.act = (Move::Pounce { from: self.at.x, to: toy.at.x }, 0.0);
+                }
+            }
+            Move::Pounce { from, to } => {
+                x = from + (to - from) * (t / what.lasts()).min(1.0);
+                if done {
+                    // Whack.
+                    if self.roll().is_multiple_of(3) {
+                        self.face = -self.face;
+                    }
+                    let (far, high) = (260 + self.roll() % 200, 320 + self.roll() % 260);
+                    toy.hit(Vec2::new(self.face * far as f32, -(high as f32)));
+                    self.act = (Move::Chase, 0.0);
+                }
+            }
+            Move::Chase => {
+                let gap = (toy.at.x - x).abs();
+                if gap > 14.0 {
+                    self.face = to_toy;
+                    x += to_toy * (self.speed() * 5.0 * dt).min(gap);
+                } else if (toy.at.y - self.at.y).abs() < 14.0 && t > 0.25 {
+                    self.next_move();
+                }
+            }
+            Move::Zoom { home } => {
+                x = home + 115.0 * (t / what.lasts() * std::f32::consts::TAU * 2.0).sin();
+                if (x - self.at.x).abs() > 0.5 {
+                    self.face = (x - self.at.x).signum();
+                }
+            }
+            Move::Spin => self.face = if (t * 21.0).sin() < 0.0 { -1.0 } else { 1.0 },
+            Move::Back | Move::Toss | Move::Shake => {}
+        }
+        if done && self.holds() {
+            self.next_move();
+        }
+        let (stand, ground) = floor(Pos2::new(x, self.at.y - 1.0));
+        self.stride += (stand - self.at.x).abs();
+        self.at = Pos2::new(stand, self.at.y + (ground - self.at.y) * (1.0 - (-14.0 * dt).exp()));
+        if !self.holds() {
+            return;
+        }
+        // Its toy with it: brought there quickly, not at once.
+        let dog = self.kind() == Kind::Dog;
+        let mouth = Vec2::new(self.face * 17.0, -14.0);
+        let (what, t) = self.act;
+        let (by, spin) = match what {
+            Move::Back => (Vec2::new((t * 5.5).sin() * 9.0, -40.0 - (t * 9.0).sin().abs() * 20.0), t * 8.0),
+            Move::Toss => {
+                let k = (t / what.lasts()).min(1.0);
+                (Vec2::new(self.face * 12.0, -18.0 - 105.0 * 4.0 * k * (1.0 - k)), t * 16.0)
+            }
+            Move::Shake => (mouth + Vec2::new((t * 40.0).sin() * 6.0, (t * 31.0).sin() * 2.5), (t * 40.0).sin() * 0.7),
+            _ if dog => (mouth, (t * 20.0).sin() * 0.2),
+            // The yarn on its head.
+            _ => (Vec2::new(self.face * 8.0, -33.0 - (t * 17.0).sin().abs() * 4.0), t * 6.0 * self.face),
+        };
+        let quick = if what == Move::Shake { 1.0 } else { 1.0 - (-28.0 * dt).exp() };
+        toy.at += (self.at + by - toy.at) * quick;
+        toy.v = Vec2::ZERO;
+        toy.spin = spin;
+    }
+
+    /// How it's drawn, mad with its toy: its pose, how far turned over (radians), how high off the
+    /// floor, moved aside, its eyes closed with joy.
+    fn madness(&self) -> (Pose, f32, f32, f32, bool) {
+        let (what, t) = self.act;
+        let k = (t / what.lasts()).clamp(0.0, 1.0);
+        let run = Pose::Walk(self.stride / 6.5);
+        match what {
+            Move::Stalk => (Pose::Walk(0.0), 0.10 + (t * 26.0).sin() * 0.05, 0.0, (t * 26.0).sin() * 1.8, false),
+            Move::Pounce { .. } => (Pose::Jump, -0.35 + 0.7 * k, (k * std::f32::consts::PI).sin() * 36.0, 0.0, false),
+            Move::Chase | Move::Zoom { .. } => (run, 0.0, 0.0, 0.0, false),
+            // Over, its paws in the air, going mad; back on its feet.
+            Move::Back => {
+                let over = smooth(t / 0.25) * smooth((what.lasts() - t) / 0.25);
+                (Pose::Walk(t * 24.0), std::f32::consts::PI * over + (t * 7.0).sin() * 0.16 * over, 0.0, 0.0, true)
+            }
+            Move::Toss => (Pose::Jump, -std::f32::consts::TAU * smooth((k - 0.35) / 0.6), (smooth((k - 0.25) / 0.75) * std::f32::consts::PI).sin() * 44.0, 0.0, false),
+            Move::Spin => (Pose::Walk(t * 26.0), 0.0, (t * 21.0).sin().abs() * 3.0, 0.0, false),
+            Move::Shake => (Pose::Sit, (t * 40.0).sin() * 0.13, 0.0, (t * 40.0).sin() * 1.6, true),
+        }
     }
 
     pub(super) fn kind(&self) -> Kind {
@@ -460,28 +611,18 @@ impl Pet {
                 return 0.0;
             }
             Doing::Play => {
-                self.at.y = floor(self.at - Vec2::new(0.0, 1.0)).1;
                 match toy.as_deref_mut().filter(|t| !t.held()) {
-                    // Its bone in its mouth, gnawing.
-                    Some(toy) if self.breed.kind() == Kind::Dog => {
-                        let t = (now - self.since).as_secs_f32();
-                        toy.at = self.at + Vec2::new(self.face * 14.0, -13.5 + (t * 11.0).sin() * 1.1);
-                        toy.v = Vec2::ZERO;
-                        toy.spin = (t * 5.5).sin() * 0.2;
-                        if now >= self.until {
-                            toy.hit(Vec2::new(self.face * 70.0, -60.0));
+                    // Worn out: it drops it, and a nap.
+                    Some(toy) if self.mad >= MAD_LASTS => {
+                        if self.holds() {
+                            toy.hit(Vec2::new(self.face * 60.0, -60.0));
                         }
+                        self.at.y = floor(self.at - Vec2::new(0.0, 1.0)).1;
+                        self.patted = Some(now);
+                        let t = self.secs(12, 20);
+                        self.start(Doing::Sleep, t);
                     }
-                    Some(toy) => {
-                        self.face = if toy.at.x < self.at.x { -1.0 } else { 1.0 };
-                        if now >= self.until && self.bats > 0 {
-                            // A bat, and after it again.
-                            self.bats -= 1;
-                            let (far, high) = (170 + self.roll() % 200, 120 + self.roll() % 160);
-                            toy.hit(Vec2::new(self.face * far as f32, -(high as f32)));
-                            self.start(Doing::Fetch, Duration::from_secs(25));
-                        }
-                    }
+                    Some(toy) => self.go_mad(dt, floor, toy),
                     // Taken from it.
                     None => self.start(Doing::Sit, Duration::from_secs(3)),
                 }
@@ -512,9 +653,15 @@ impl Pet {
                     }
                     if !far && gap < 18.0 {
                         if calm {
-                            // Caught.
-                            let t = if self.breed.kind() == Kind::Dog { self.secs(5, 9) } else { Duration::from_millis(550) };
-                            self.start(Doing::Play, t);
+                            // Got it: on its back with it first, after a bound.
+                            self.mad = 0.0;
+                            self.act = (Move::Stalk, 0.0);
+                            self.bag.clear();
+                            self.next_move();
+                            self.bag.retain(|m| *m != Move::Back);
+                            self.bag.push(Move::Back);
+                            self.act = (Move::Stalk, 0.0);
+                            self.start(Doing::Play, Duration::from_secs(60));
                         }
                         return 0.0;
                     }
@@ -582,10 +729,6 @@ impl Pet {
             self.left = Some(self.at - Vec2::new(self.face * 14.0, 0.0));
             self.start(Doing::Walk, Duration::from_secs(3));
         } else if now >= self.until {
-            if self.doing == Doing::Play {
-                // Played enough: glad.
-                self.patted = Some(now);
-            }
             self.next(matheo, grounds, toy.as_deref());
         }
         let hearts = self.patted.is_some_and(|t| t.elapsed().as_secs_f32() < 1.4);
@@ -593,7 +736,8 @@ impl Pet {
             _ if hearts => 0.0,
             Doing::Walk | Doing::Visit | Doing::Trek(_) | Doing::Out { .. } | Doing::Leap { .. } => 0.033,
             Doing::Fetch => 0.0,
-            Doing::Mess | Doing::Play => 0.05,
+            Doing::Play => 0.02,
+            Doing::Mess => 0.05,
             Doing::Sit => 0.12,
             Doing::Sleep => 0.25,
         }
@@ -614,7 +758,7 @@ impl Pet {
         let strain = self.doing == Doing::Mess;
         let shake = if strain { (t * 45.0).sin() * 0.7 * smooth(t / 0.6) } else { 0.0 };
         let foot = self.at - origin;
-        let glad = pat.is_some() || strain || self.holds();
+        let glad = pat.is_some() || strain;
         if let Some(sunk) = self.sunk() {
             // Its hole, and what is out of it.
             let open = smooth(t / 0.15) * smooth((BURROW_LASTS.as_secs_f32() - t) / 0.15);
@@ -623,7 +767,12 @@ impl Pet {
             paint_pet(&out, self.breed, foot + Vec2::new(0.0, sunk), self.face, pose, 0.0, glad, now);
             return;
         }
-        paint_pet(painter, self.breed, foot + Vec2::new(shake, 0.0), self.face, pose, hop, glad, now);
+        if self.doing == Doing::Play {
+            let (pose, turn, high, aside, joy) = self.madness();
+            paint_pet_turned(painter, self.breed, foot + Vec2::new(aside, 0.0), self.face, pose, high, joy, now, turn);
+        } else {
+            paint_pet(painter, self.breed, foot + Vec2::new(shake, 0.0), self.face, pose, hop, glad, now);
+        }
         if let Some(p) = pat {
             let k = p / 1.4;
             let c = foot + Vec2::new(self.face * 14.0, -44.0 - 26.0 * k);
@@ -650,13 +799,35 @@ impl Pet {
 const MESS_LASTS: Duration = Duration::from_millis(2800);
 pub(super) const SWEEP_LASTS: f32 = 1.5;
 
-/// The pet's little accident at `at` and the broom beside it, to be clicked (screen points).
+/// The pet's little accident at `at`, to be clicked (screen points).
 pub(super) fn mess_rect(at: Pos2) -> Rect {
-    Rect::from_min_max(at + Vec2::new(-14.0, -46.0), at + Vec2::new(40.0, 3.0))
+    Rect::from_min_max(at + Vec2::new(-15.0, -28.0), at + Vec2::new(15.0, 3.0))
 }
 
-/// The pet's little accident at `at`, `shown` seconds after it was left, smiling, its fumes rising, a
-/// small broom standing beside it; clicked, the broom sweeps it away (`sweep`, seconds since).
+/// The broom standing at `at`, beside Mathéo, to be clicked (screen points).
+pub(super) fn broom_rect(at: Pos2) -> Rect {
+    Rect::from_min_max(at + Vec2::new(-12.0, -46.0), at + Vec2::new(14.0, 3.0))
+}
+
+/// A small broom standing at `foot`, leaning (radians).
+pub(super) fn paint_broom(painter: &egui::Painter, foot: Pos2, lean: f32, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let (sin, cos) = lean.sin_cos();
+    let p = |x: f32, y: f32| foot + Vec2::new(x * cos - y * sin, x * sin + y * cos);
+    let f = |r: u8, g: u8, b: u8| Color32::from_rgb(r, g, b).gamma_multiply(alpha);
+    painter.line_segment([p(0.0, -12.0), p(0.0, -42.0)], Stroke::new(2.8, f(178, 116, 66)));
+    painter.circle_filled(p(0.0, -42.0), 1.8, f(206, 48, 58));
+    painter.add(egui::Shape::convex_polygon(vec![p(-3.4, -12.0), p(3.4, -12.0), p(7.5, 0.0), p(-7.5, 0.0)], f(240, 200, 98), Stroke::NONE));
+    for x in [-0.55f32, 0.0, 0.55] {
+        painter.line_segment([p(x * 5.0, -8.5), p(x * 8.5, -0.8)], Stroke::new(0.9, f(204, 156, 60)));
+    }
+    painter.line_segment([p(-4.0, -11.0), p(4.0, -11.0)], Stroke::new(2.8, f(206, 48, 58)));
+}
+
+/// The pet's little accident at `at`, `shown` seconds after it was left, smiling, its fumes rising;
+/// clicked, or the broom beside Mathéo, a broom sweeps it away (`sweep`, seconds since).
 pub(super) fn paint_mess(painter: &egui::Painter, at: Pos2, shown: f32, sweep: Option<f32>, now: f64) {
     let c = Color32::from_rgb;
     let t = sweep.unwrap_or(0.0);
@@ -704,22 +875,12 @@ pub(super) fn paint_mess(painter: &egui::Painter, at: Pos2, shown: f32, sweep: O
             painter.add(egui::Shape::line(wisp, Stroke::new(1.5, c(168, 190, 84).gamma_multiply(0.85 * fade))));
         }
     }
-    // The broom: leaning beside it, then its strokes over it.
-    let on = smooth(t / 0.25);
-    let stroke = (t * 13.0).sin();
-    let alpha = smooth((shown - 0.4) / 0.3) * (1.0 - smooth((t - 1.15) / 0.35));
-    if alpha > 0.0 {
+    // The broom's strokes over it.
+    if sweep.is_some() {
+        let on = smooth(t / 0.25);
+        let stroke = (t * 13.0).sin();
         let foot = at + Vec2::new(26.0 - on * (18.0 + 14.0 * gone) + on * stroke * 7.0, 0.0);
-        let (sin, cos) = (0.14 + on * stroke * 0.22).sin_cos();
-        let p = |x: f32, y: f32| foot + Vec2::new(x * cos - y * sin, x * sin + y * cos);
-        let f = |r: u8, g: u8, b: u8| c(r, g, b).gamma_multiply(alpha);
-        painter.line_segment([p(0.0, -12.0), p(0.0, -42.0)], Stroke::new(2.8, f(178, 116, 66)));
-        painter.circle_filled(p(0.0, -42.0), 1.8, f(206, 48, 58));
-        painter.add(egui::Shape::convex_polygon(vec![p(-3.4, -12.0), p(3.4, -12.0), p(7.5, 0.0), p(-7.5, 0.0)], f(240, 200, 98), Stroke::NONE));
-        for x in [-0.55f32, 0.0, 0.55] {
-            painter.line_segment([p(x * 5.0, -8.5), p(x * 8.5, -0.8)], Stroke::new(0.9, f(204, 156, 60)));
-        }
-        painter.line_segment([p(-4.0, -11.0), p(4.0, -11.0)], Stroke::new(2.8, f(206, 48, 58)));
+        paint_broom(painter, foot, 0.14 + on * stroke * 0.22, on * (1.0 - smooth((t - 1.15) / 0.35)));
     }
     // All clean: a few sparkles.
     let s = (t - 0.8) / 0.7;
@@ -800,11 +961,28 @@ fn coat(breed: Breed) -> Coat {
 /// points off the floor, `glad` (eyes closed with pleasure).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_pet(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32, pose: Pose, hop: f32, glad: bool, now: f64) {
+    paint_pet_turned(painter, breed, foot, face, pose, hop, glad, now, 0.0);
+}
+
+/// The same, turned over by `turn` (radians, forwards) about its middle: on its back at π, lying on
+/// the floor.
+#[allow(clippy::too_many_arguments)]
+fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32, pose: Pose, hop: f32, glad: bool, now: f64, turn: f32) {
     let dog = breed.kind() == Kind::Dog;
     let Coat { fur, dark, light, eye, far, leg: limb, paw, ear, tail, tip } = coat(breed);
-    let at = |x: f32, y: f32| foot + Vec2::new(x * face, y - hop);
+    let (sin, cos) = (turn * face).sin_cos();
+    let rot = |v: Vec2| Vec2::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos);
+    // Over, its big head is under it: lifted for it to lie on the floor.
+    let middle = foot - Vec2::new(0.0, 13.0 + hop + 9.0 * (1.0 - cos) / 2.0);
+    let at = |x: f32, y: f32| middle + rot(Vec2::new(x * face, y + 13.0));
     let oval = |x: f32, y: f32, rx: f32, ry: f32, color: Color32| {
-        painter.add(egui::Shape::ellipse_filled(at(x, y), Vec2::new(rx, ry), color));
+        if turn == 0.0 {
+            painter.add(egui::Shape::ellipse_filled(at(x, y), Vec2::new(rx, ry), color));
+        } else {
+            let c = at(x, y);
+            let pts: Vec<Pos2> = (0..28).map(|k| Vec2::angled(k as f32 / 28.0 * std::f32::consts::TAU)).map(|a| c + rot(Vec2::new(a.x * rx, a.y * ry))).collect();
+            painter.add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
+        }
     };
     let tri = |a: (f32, f32), b: (f32, f32), c: (f32, f32), color: Color32| {
         painter.add(egui::Shape::convex_polygon(vec![at(a.0, a.1), at(b.0, b.1), at(c.0, c.1)], color, Stroke::NONE));
@@ -937,10 +1115,10 @@ pub(super) fn paint_pet(painter: &egui::Painter, breed: Breed, foot: Pos2, face:
         for (x, y) in eyes {
             let c = at(hx + x, hy + y);
             if sleeping {
-                let pts: Vec<Pos2> = (0..=6).map(|k| c + Vec2::angled(std::f32::consts::PI * (k as f32 / 6.0)) * r * 0.8).collect();
+                let pts: Vec<Pos2> = (0..=6).map(|k| c + rot(Vec2::angled(std::f32::consts::PI * (k as f32 / 6.0)) * r * 0.8)).collect();
                 painter.add(egui::Shape::line(pts, Stroke::new(1.3, lid)));
             } else if glad {
-                let pts: Vec<Pos2> = (0..=6).map(|k| c + Vec2::angled(std::f32::consts::PI * (1.0 + k as f32 / 6.0)) * r * 0.9).collect();
+                let pts: Vec<Pos2> = (0..=6).map(|k| c + rot(Vec2::angled(std::f32::consts::PI * (1.0 + k as f32 / 6.0)) * r * 0.9)).collect();
                 painter.add(egui::Shape::line(pts, Stroke::new(1.5, lid)));
             } else {
                 painter.circle_filled(c, r, eye);
@@ -1044,6 +1222,13 @@ pub(super) fn paint_pet_gallery(painter: &egui::Painter, area: Rect, now: f64) {
             paint_pet(painter, breed, foot, if k % 2 == 0 { 1.0 } else { -1.0 }, pose, 0.0, glad, now);
         }
     }
+    // On its back, in the middle of a somersault, on the prowl.
+    for (k, breed) in [Breed::Ginger, Breed::Siamese, Breed::Beauceron, Breed::Dalmatian].into_iter().enumerate() {
+        let foot = |j: usize| Pos2::new(left + step * (5.0 + (k * 3 + j) as f32 * 0.55), y + 212.0);
+        paint_pet_turned(painter, breed, foot(0), 1.0, Pose::Walk(now as f32 * 24.0), 0.0, true, now, std::f32::consts::PI);
+        paint_pet_turned(painter, breed, foot(1), 1.0, Pose::Jump, 10.0, false, now, -std::f32::consts::FRAC_PI_2);
+        paint_pet_turned(painter, breed, foot(2), 1.0, Pose::Walk(0.0), 0.0, false, now, 0.1);
+    }
     let t = (now % 3.0) as f32;
     paint_gift(painter, Pos2::new(left + step * 10.0, y), t + 1.0, None);
     paint_gift(painter, Pos2::new(left + step * 10.0, y + 70.0), 0.0, Some(t * 0.7));
@@ -1072,6 +1257,47 @@ mod tests {
             }
         }
         pet.at
+    }
+
+    #[test]
+    fn it_goes_mad_with_its_toy_then_naps() {
+        use super::{Move, Vec2};
+        let grounds = [Rect::from_min_max(Pos2::new(0.0, 37.0), Pos2::new(1700.0, 1100.0))];
+        let floor = |p: Pos2| super::matheo_floor(p, &grounds, None);
+        for breed in [Breed::Dalmatian, Breed::Siamese] {
+            // In the middle, and at the very edge of the screen.
+            for x in [800.0, 1660.0] {
+                let mut pet = Pet::new(breed, Pos2::new(x, 1100.0), 1.0);
+                let mut toy = super::Toy::new(Pos2::new(x + 5.0, 1100.0));
+                pet.fetch();
+                let (mut seen, mut played): (Vec<_>, f32) = (Vec::new(), 0.0);
+                for _ in 0..1500 {
+                    pet.step(0.02, &floor, &grounds, None, Some(&mut toy));
+                    if !pet.holds() {
+                        toy.step(0.02, pet.kind(), &floor);
+                    }
+                    match pet.doing {
+                        Doing::Play => {
+                            played += 0.02;
+                            let what = std::mem::discriminant(&pet.act.0);
+                            if !seen.contains(&what) {
+                                seen.push(what);
+                            }
+                            assert!((0.0..=1700.0).contains(&pet.at.x) && (pet.at.y - 1100.0).abs() < 1.0);
+                            if pet.holds() && pet.act.1 > 0.3 {
+                                assert!((toy.at - pet.at).length() < 190.0, "{:?} {:?}", pet.act, toy.at - pet.at);
+                            }
+                        }
+                        Doing::Sleep => break,
+                        _ => {}
+                    }
+                }
+                assert_eq!(pet.doing, Doing::Sleep, "{breed:?} {x}: worn out");
+                assert!((played - 15.0).abs() < 0.5, "{played}");
+                assert!(seen.contains(&std::mem::discriminant(&Move::Back)) && seen.len() >= 5, "{breed:?} {x}: {}", seen.len());
+                assert!(toy.v != Vec2::ZERO || !toy.held());
+            }
+        }
     }
 
     #[test]

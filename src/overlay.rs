@@ -16,7 +16,7 @@ use crate::settings::{Settings, Skin};
 mod pet;
 mod toy;
 use toy::Toy;
-use pet::{GIFT_AGAIN, GIFT_WAITS, OPEN_END, OPEN_OUT, Pet, gift_at, gift_forced, gift_rect, gift_season, SWEEP_LASTS, mess_rect, paint_gift, paint_mess, paint_pet_bubble, paint_pet_gallery};
+use pet::{GIFT_AGAIN, GIFT_WAITS, OPEN_END, OPEN_OUT, Pet, gift_at, gift_forced, gift_rect, gift_season, SWEEP_LASTS, broom_rect, mess_rect, paint_broom, paint_gift, paint_mess, paint_pet_bubble, paint_pet_gallery};
 
 /// The pointer as last read: where (in points, the screens' space), the main button down, the
 /// right one.
@@ -1923,16 +1923,24 @@ impl eframe::App for Overlay {
         // The parcel opening: still there under the pointer, its clicks taken (not through to the window below).
         let on_gift = parcel.or(self.opening.map(|(_, g)| g)).zip(mouse.at).is_some_and(|(g, p)| gift_rect(g).contains(p));
         let on_pet = self.pet.as_ref().zip(mouse.at).is_some_and(|(pet, p)| pet.rect().contains(p));
-        // The pet's little accidents: a click on one or its broom sweeps it (the nearest).
+        // The pet's little accidents: a click on one sweeps it; on the broom beside Mathéo,
+        // the nearest to it. One at a time.
         let on_toy = self.toy.as_ref().zip(mouse.at).is_some_and(|(toy, p)| toy.rect().contains(p));
         let on_mess = mouse.at.and_then(|p| {
-            let near = |&(_, &(x, _)): &(usize, &(f32, f32))| (x + 12.0 - p.x).abs();
+            let near = |&(_, &(x, _)): &(usize, &(f32, f32))| (x - p.x).abs();
             self.settings.mess.lying.iter().enumerate().filter(|&(_, &(x, y))| mess_rect(Pos2::new(x, y)).contains(p)).min_by(|a, b| near(a).total_cmp(&near(b))).map(|(k, _)| k)
         });
-        if click && let Some(k) = on_mess {
+        // One broom: beside Mathéo, but while it sweeps.
+        let sweeping = self.messes.iter().any(|(_, sweep)| sweep.is_some());
+        let broom = self.matheo.at.filter(|_| !self.messes.is_empty() && !sweeping && self.matheo.grab.is_none() && !self.antics.air).map(|f| gift_at(f, &works));
+        let on_broom = broom.zip(mouse.at).is_some_and(|(b, p)| broom_rect(b).contains(p));
+        if click && (on_mess.is_some() || on_broom) {
             click = false;
-            if let Some((_, sweep)) = self.messes.get_mut(k) {
-                sweep.get_or_insert_with(Instant::now);
+            // The one clicked; from the broom, the nearest to it.
+            let far = |k: &usize| self.settings.mess.lying.get(*k).zip(broom).map_or(f32::MAX, |(&(x, y), b)| b.distance(Pos2::new(x, y)));
+            let one = on_mess.or_else(|| (0..self.messes.len()).min_by(|a, b| far(a).total_cmp(&far(b))));
+            if !sweeping && let Some((_, sweep)) = one.and_then(|k| self.messes.get_mut(k)) {
+                *sweep = Some(Instant::now());
             }
             self.grumble = None;
             if matches!(self.matheo.tip, Some((Said::Own(Own::Mess), _))) {
@@ -1970,6 +1978,7 @@ impl eframe::App for Overlay {
         }
         let mut open_menu = None;
         let catching;
+        let cursor;
         // Mathéo: grabbed with the mouse (the window takes the click over him only), dragged, dropped:
         // he falls back to the foot of the screen under him.
         let mut plant_busy = false;
@@ -1981,7 +1990,7 @@ impl eframe::App for Overlay {
             let on_bubble = plant.tip.is_some() && mouse.at.zip(plant.bubble).is_some_and(|(p, r)| r.contains(p));
             let side = can_side(at, &works);
             let on_can = plant.can.is_some_and(|(_, pour)| pour.is_none()) && plant.grab.is_none() && mouse.at.is_some_and(|p| can_rect(at, side).contains(p));
-            let over = mouse.at.is_some_and(|p| body.contains(p)) || on_bubble || on_can || on_gift || on_pet || on_toy || toy_held || on_mess.is_some();
+            let over = mouse.at.is_some_and(|p| body.contains(p)) || on_bubble || on_can || on_gift || on_pet || on_toy || toy_held || on_broom || on_mess.is_some();
             if right_click && (mouse.at.is_some_and(|p| body.contains(p)) || on_bubble) {
                 open_menu = mouse.at;
             }
@@ -2181,6 +2190,17 @@ impl eframe::App for Overlay {
             // Over him (or his bubble, his can, his menu), or holding him: the window under the
             // pointer catches the clicks (below); else they go through.
             catching = over || plant.grab.is_some() || on_menu;
+            // A hand over what can be clicked, closed on what is held.
+            let version = on_menu && hover.is_some_and(|i| rows[i].2 == Choice::Version);
+            cursor = if plant.grab.is_some() || toy_held {
+                egui::CursorIcon::Grabbing
+            } else if catching && !version {
+                egui::CursorIcon::PointingHand
+            } else {
+                egui::CursorIcon::Default
+            };
+            #[cfg(target_os = "macos")]
+            os::cursor(cursor);
             if catching != !plant.pass {
                 plant.pass = !catching;
                 self.glass = GLASS;
@@ -2291,6 +2311,10 @@ impl eframe::App for Overlay {
                 lying.remove(k);
                 self.messes.remove(k);
                 self.settings.save();
+                if self.settings.mess.lying.is_empty() && self.matheo.grab.is_none() && !self.call && self.matheo.quiet.is_none_or(|until| unix_now() >= until) && self.matheo.tip.is_none_or(|(said, _)| said == Said::Own(Own::Mess)) {
+                    self.matheo.tip = Some((Said::Own(Own::Clean), Instant::now()));
+                    self.matheo.glad = Some(Instant::now() + Duration::from_secs(4));
+                }
                 break;
             }
         }
@@ -2475,6 +2499,8 @@ impl eframe::App for Overlay {
                 pet: pet.cloned(),
                 pet_on,
                 messes: messes.clone(),
+                broom,
+                cursor,
                 toy: self.toy.clone(),
                 pet_tag: pet_tag.map(str::to_owned),
                 menu,
@@ -2623,6 +2649,9 @@ impl eframe::App for Overlay {
             if let Some(toy) = &self.toy {
                 r = r.union(toy.rect().expand(16.0));
             }
+            if let Some(at) = broom {
+                r = r.union(broom_rect(at));
+            }
             for (at, ..) in &messes {
                 r = r.union(mess_rect(*at));
             }
@@ -2668,6 +2697,10 @@ struct Scene {
     pet_on: Option<usize>,
     /// The pet's little accidents: where, since when, swept since when (seconds).
     messes: Vec<(Pos2, f32, Option<f32>)>,
+    /// The pointer's look (a hand over what can be clicked).
+    cursor: egui::CursorIcon,
+    /// The broom beside Mathéo.
+    broom: Option<Pos2>,
     toy: Option<Toy>,
     pet_tag: Option<String>,
     menu: Option<Rect>,
@@ -2699,6 +2732,7 @@ fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect, keys_here: bool)
     let now = sc.now;
     let t = sc.lang.strings();
     let his = sc.plant_on == Some(i);
+    ui.set_cursor_icon(sc.cursor);
     if keys_here {
         ui.send_viewport_cmd(egui::ViewportCommand::Focus);
     }
@@ -2712,6 +2746,9 @@ fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect, keys_here: bool)
     let mut typed_keys = Vec::new();
     for &(at, shown, sweep) in sc.messes.iter().filter(|(at, ..)| lies_on(*at, screen)) {
         paint_mess(&painter, at - origin.to_vec2(), shown, sweep, sc.now);
+    }
+    if let Some(at) = sc.broom.filter(|at| lies_on(*at, screen)) {
+        paint_broom(&painter, at - origin.to_vec2(), 0.14, 1.0);
     }
     // His gift's pet, behind him.
     if let Some(pet) = sc.pet.as_ref().filter(|p| sc.pet_on == Some(i) || p.reach().intersects(screen)) {
@@ -2862,6 +2899,8 @@ enum Own {
     PetNamed,
     /// The pet's little accident.
     Mess,
+    /// The last of them swept: he breathes again.
+    Clean,
 }
 
 impl Own {
@@ -2905,6 +2944,7 @@ impl Own {
             Own::AskPetName(crate::settings::Pet::Cat) => std::slice::from_ref(&t.matheo_ask_cat_name),
             Own::PetNamed => t.matheo_pet_named,
             Own::Mess => t.matheo_mess,
+            Own::Clean => t.matheo_clean,
         }
     }
 
@@ -2919,7 +2959,7 @@ impl Own {
             Own::Again => Duration::from_secs(8),
             Own::News => Duration::from_secs(15),
             Own::AskName | Own::AskPetName(_) => Duration::from_secs(60),
-            Own::PetNamed => Duration::from_secs(10),
+            Own::PetNamed | Own::Clean => Duration::from_secs(10),
             Own::Breathe => BREATHE_LASTS,
             Own::Mood => Duration::from_secs(90),
             Own::MoodUp | Own::MoodDown => Duration::from_secs(12),
@@ -3502,7 +3542,7 @@ mod care_tests {
         assert_eq!(personal(Said::Tip(4), "Bois.", Some("Julie"), t), "Bois.");
         for lang in crate::i18n::Lang::ALL {
             let t = lang.strings();
-            let all = [Own::Mess, Own::Overtime(0), Own::Overtime(1), Own::Overtime(4), Own::Clock(0), Own::Clock(1), Own::Clock(3), Own::Monday, Own::Lamp, Own::Weekend, Own::Eyes, Own::Posture, Own::Breathe, Own::Hot, Own::Back, Own::AskName, Own::Again, Own::News, Own::Mood, Own::MoodUp, Own::MoodDown, Own::Feast(Season::Christmas, false), Own::Feast(Season::Christmas, true), Own::Feast(Season::NewYear, false), Own::Feast(Season::Valentine, false), Own::Feast(Season::Easter, false), Own::Feast(Season::Halloween, false), Own::AskPet, Own::Gift, Own::GiftWaits, Own::Opened(crate::settings::Pet::Dog), Own::Opened(crate::settings::Pet::Cat), Own::AskPetName(crate::settings::Pet::Dog), Own::AskPetName(crate::settings::Pet::Cat), Own::PetNamed];
+            let all = [Own::Mess, Own::Clean, Own::Overtime(0), Own::Overtime(1), Own::Overtime(4), Own::Clock(0), Own::Clock(1), Own::Clock(3), Own::Monday, Own::Lamp, Own::Weekend, Own::Eyes, Own::Posture, Own::Breathe, Own::Hot, Own::Back, Own::AskName, Own::Again, Own::News, Own::Mood, Own::MoodUp, Own::MoodDown, Own::Feast(Season::Christmas, false), Own::Feast(Season::Christmas, true), Own::Feast(Season::NewYear, false), Own::Feast(Season::Valentine, false), Own::Feast(Season::Easter, false), Own::Feast(Season::Halloween, false), Own::AskPet, Own::Gift, Own::GiftWaits, Own::Opened(crate::settings::Pet::Dog), Own::Opened(crate::settings::Pet::Cat), Own::AskPetName(crate::settings::Pet::Dog), Own::AskPetName(crate::settings::Pet::Cat), Own::PetNamed];
             // (`Named` only with a name.)
             for own in all {
                 assert!(!own.texts(t).is_empty(), "{own:?}");
@@ -5057,6 +5097,43 @@ mod os {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn _CGSDefaultConnection() -> i32;
+        fn CGSSetConnectionProperty(connection: i32, target: i32, key: *const c_void, value: *const c_void) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFBooleanTrue: *const c_void;
+    }
+
+    /// The pointer's look, over what's his; given back when it leaves. macOS only lets the app in front
+    /// change it, which he never is: asked of the window server first, once.
+    pub(super) fn cursor(icon: egui::CursorIcon) {
+        use objc2_app_kit::NSCursor;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        static OURS: AtomicBool = AtomicBool::new(false);
+        let hand = match icon {
+            egui::CursorIcon::PointingHand => Some(NSCursor::pointingHandCursor()),
+            egui::CursorIcon::Grabbing => Some(NSCursor::closedHandCursor()),
+            _ => None,
+        };
+        match hand {
+            Some(hand) => {
+                if !ASKED.swap(true, Ordering::Relaxed) {
+                    let key = objc2_foundation::NSString::from_str("SetsCursorInBackground");
+                    // SAFETY: our own connection; a string (NSString is CFString) and a boolean, both
+                    // alive for the call.
+                    unsafe {
+                        let me = _CGSDefaultConnection();
+                        CGSSetConnectionProperty(me, me, (&*key as *const objc2_foundation::NSString).cast(), kCFBooleanTrue);
+                    }
+                }
+                hand.set();
+                OURS.store(true, Ordering::Relaxed);
+            }
+            None if OURS.swap(false, Ordering::Relaxed) => NSCursor::arrowCursor().set(),
+            None => {}
+        }
     }
 
     #[repr(C)]

@@ -144,8 +144,10 @@ pub struct Strings {
     pub pet_name_hint: &'static str,
     pub pet_name_ok: &'static str,
     pub matheo_pet_named: &'static [&'static str],
-    /// The pet's little accident, a broom beside it.
+    /// The pet's little accident, a broom beside him.
     pub matheo_mess: &'static [&'static str],
+    /// The last one swept.
+    pub matheo_clean: &'static [&'static str],
     /// Several not swept (`{n}`).
     pub matheo_messes: &'static [&'static str],
     pub menu_pet_out: &'static str,
@@ -535,10 +537,16 @@ Il lui faut un nom : clique dans la case et écris-le.",
         "Va pour {pet} ! Regarde, il a l’air d’adorer son nom. Un clic sur lui, et c’est câlin.",
     ],
     matheo_mess: &[
-        "Ah non, mais c’est pas vrai ! Juste sous mon nez ! Le balai est à côté, un clic dessus, et vite !",
+        "Ah non, mais c’est pas vrai ! Juste sous mon nez ! Le balai est à côté de moi, un clic dessus, et vite !",
         "Pouah, ça sent jusque dans mes feuilles ! Un coup de balai, s’il te plaît…",
         "Et après, on dira que c’est la plante ! C’est pas moi, c’est lui ! Allez, un petit coup de balai.",
         "Non mais je rêve ! Je fais de l’air pur toute la journée, moi, et voilà le résultat. Le balai !",
+    ],
+    matheo_clean: &[
+        "Aaah, ça sent bon le propre ! Merci, {name}, je peux enfin respirer par les feuilles.",
+        "Impeccable ! Pas une trace. Si le compost te tente, j’ai mes entrées, hein.",
+        "Merci, {name} ! Un vrai palace. Combien de temps ça va durer, à ton avis ?",
+        "Ouf ! Mon pot retrouve sa dignité. Je te dois une fleur, {name}.",
     ],
     matheo_messes: &[
         "Et de {n} ! C’est plus un bureau, c’est une litière ! Le balai, pitié !",
@@ -930,10 +938,16 @@ It needs a name: click in the box and type it.",
         "{pet} it is! Look, it seems to love its name. One click on it, and it’s cuddle time.",
     ],
     matheo_mess: &[
-        "Oh no, you’ve got to be kidding! Right under my nose! The broom’s beside it: one click, quick!",
+        "Oh no, you’ve got to be kidding! Right under my nose! The broom’s beside me: one click, quick!",
         "Pooh, I can smell it right up in my leaves! A quick sweep, please…",
         "And then they’ll blame the plant! It wasn’t me! Come on, a quick sweep.",
         "Unbelievable! I make fresh air all day long, and this is what I get. The broom!",
+    ],
+    matheo_clean: &[
+        "Aaah, that fresh clean smell! Thanks, {name}, my leaves can breathe again.",
+        "Spotless! Not a trace. If you’re ever tempted by compost, I know people.",
+        "Thanks, {name}! It’s a palace. How long will it last, do you think?",
+        "Phew! My pot has its dignity back. I owe you a flower, {name}.",
     ],
     matheo_messes: &[
         "That makes {n}! This isn’t an office any more, it’s a litter box! The broom, have mercy!",
