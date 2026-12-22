@@ -57,6 +57,8 @@ l’appli et la relance.
 2. `scripts/release.sh X.Y.Z` : version, commit, tag, push. La CI (`.github/workflows/release.yml`) compile les trois
    systèmes et publie sur floor (secrets du dépôt : `MATHEO_UPDATE_KEY`, `FLOOR_PUBLISH_TOKEN`,
    `MACOS_SIGN_P12`, `MACOS_SIGN_P12_PASSWORD`).
+   Chaque système est publié dès qu’il est prêt, sans attendre les autres (`release-os.yml`) ; en attendant le
+   sien, la page propose la version d’avant. Un système en échec : `gh run rerun <run> --failed`.
 3. Dépôt public : les minutes GitHub Actions sont gratuites.
 4. Changer de clé de release : l’ancienne dans le secret `MATHEO_PREVIOUS_KEY` signe encore une version (la
    première qui porte la nouvelle clé publique), puis on supprime ce secret. Les versions plus anciennes

@@ -105,8 +105,8 @@ fn latest() -> Result<Option<(String, Asset)>> {
     if !is_newer(&version, VERSION) {
         return Ok(None);
     }
-    let asset = release.assets.into_iter().find(|a| a.name == ARCHIVE).with_context(|| format!("version {version} has no {ARCHIVE}"))?;
-    Ok(Some((version, asset)))
+    // Not there yet for this system (each is published as soon as it's built): nothing newer for now.
+    Ok(release.assets.into_iter().find(|a| a.name == ARCHIVE).map(|asset| (version, asset)))
 }
 
 /// Nothing being installed: a check may start.
