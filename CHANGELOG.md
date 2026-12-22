@@ -2,6 +2,12 @@
 
 Les nouveautés de chaque version de Mathéo. La section d'une version sert aussi de notes à sa page de téléchargement.
 
+## [0.6.1] - 2026-12-22
+
+- **De nouvelles races** pour son compagnon : teckel (démesurément long), shar-pei (tout plissé) et bengal. Le husky est maintenant noir et blanc, aux yeux marron.
+- **Corrigé sous Windows** : Mathéo est de nouveau fluide avec plusieurs écrans ; il était dur à attraper, se figeait en changeant d’écran et mettait des minutes à apparaître. Merci à Jonathan !
+- **Corrigé sous Windows** : il ne disparaît plus quand une fenêtre agrandie est au premier plan.
+
 ## [0.6.0] - 2026-12-22
 
 - **Son compagnon a sa page** (clic droit, « Mon compagnon… ») : passe du chien au chat quand tu veux, choisis sa race (husky, golden, dalmatien, beauceron, chat roux, siamois ou chartreux), son nom, et range-le ou ressors-le. Tu avais raté le cadeau ? Tu peux l’avoir ici aussi.
