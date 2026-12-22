@@ -389,7 +389,7 @@ Clique dans la case et écris ton prénom :",
         "Tadaa ! Une nouvelle version de moi, toute fraîche. Et j’ai des surprises pour toi.",
     ],
     matheo_news: &[
-        "Coucou, c’est moi ! Maintenant, je fais les exercices avec toi, je m’éclipse pendant tes appels et je te laisse tranquille quand tu arrives. Et le 18 décembre, ouvre l’œil : j’ai un cadeau pour toi !",
+        "Coucou, c’est moi ! Mon compagnon a maintenant sa page dans mon menu : choisis sa race et lance-lui son jouet, il devient fou. Lance-moi loin, et le chien viendra me chercher ! Par contre… il fait parfois des bêtises par terre. Le balai est à côté de moi, hein.",
     ],
     matheo_glasses_few: &[
         "Petit bilan du jour, {name} : {glasses}. Demain, on en boit un de plus ?",
@@ -790,7 +790,7 @@ Click in the box and type your name:",
         "Ta-da! A brand new version of me. And I have surprises for you.",
     ],
     matheo_news: &[
-        "Hi, it’s me! I now do the exercises with you, slip away during your calls and leave you be when you arrive. And on December 18, keep an eye out: I have a gift for you!",
+        "Hi, it’s me! My companion now has its own page in my menu: pick its breed and throw it its toy, it goes wild. Throw me far away, and the dog will come and fetch me! One thing though… it sometimes has little accidents. The broom’s right beside me, okay?",
     ],
     matheo_glasses_few: &[
         "Today’s little review, {name}: {glasses}. Shall we have one more tomorrow?",

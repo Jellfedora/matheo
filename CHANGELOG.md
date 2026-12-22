@@ -2,6 +2,18 @@
 
 Les nouveautés de chaque version de Mathéo. La section d'une version sert aussi de notes à sa page de téléchargement.
 
+## [0.6.0] - 2026-12-22
+
+- **Son compagnon a sa page** (clic droit, « Mon compagnon… ») : passe du chien au chat quand tu veux, choisis sa race (husky, golden, dalmatien, beauceron, chat roux, siamois ou chartreux), son nom, et range-le ou ressors-le. Tu avais raté le cadeau ? Tu peux l’avoir ici aussi.
+- **Son jouet** : un os pour le chien, une pelote pour le chat. Lance-le : il court après, puis devient complètement fou pendant quinze secondes, avant une bonne sieste. Le jouet se range depuis la même page.
+- **Le chien ramène Mathéo** : lance Mathéo loin de sa place, le chien galope le chercher et le ramène en le tirant par une feuille. Posé doucement, il reste où tu l’as mis. Une idée de Jonathan, merci à lui !
+- **Il change d’écran** : d’un bond vers l’écran d’à côté, par un terrier vers celui du dessus ou du dessous.
+- **Ses petits accidents** : certains jours, il laisse un souvenir par terre, et Mathéo râle. Un clic sur le balai, à côté de lui, en nettoie un à la fois ; quand tout est propre, il te remercie.
+- **Il râle si tu travailles trop tard** : dix minutes après la fin de ta journée, puis de plus en plus.
+- **Le curseur devient une main** sur tout ce qui se clique.
+- **Plus léger** pour la carte graphique, surtout avec plusieurs écrans.
+- **Corrigé sur Mac** : après une capture d’écran, il pouvait rester caché jusqu’au verrouillage du Mac.
+
 ## [0.5.1] - 2026-12-03
 
 - **Un bonnet de Noël tout propre** : le bonnet de Mathéo et celui d’Hélio ne sont plus traversés par une barre rouge foncé ; leur pointe retombe joliment, pompon au bout.
