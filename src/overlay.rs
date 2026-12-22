@@ -1461,6 +1461,10 @@ pub(crate) fn run(mut settings: Settings) {
         setup.instance_descriptor.backends = eframe::wgpu::Backends::DX12;
         setup.instance_descriptor.backend_options.dx12.presentation_system = eframe::wgpu::Dx12SwapchainKind::DxgiFromVisual;
         options.wgpu_options.wgpu_setup = setup.into();
+        // Each screen's window drawn without waiting for its screen's refresh: drawn one after the
+        // other, each waiting held every frame up (30 a second while held, up to a second as he went
+        // to another screen, minutes before he showed, with four screens).
+        options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     }
     // Linux: OpenGL. Through Vulkan, the window shows but nothing drawn in it does (seen with Mesa
     // on X11, the compositor getting no alpha). WGPU_BACKEND still picks another one.
@@ -5584,11 +5588,12 @@ mod os {
     pub(super) fn full_screen(_screen: Rect) -> bool {
         use windows_sys::Win32::Foundation::RECT;
         use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect, IsZoomed};
         // SAFETY: plain Win32 calls on values owned here.
         unsafe {
             let front = GetForegroundWindow();
-            if front.is_null() || front == GetDesktopWindow() || front == GetShellWindow() {
+            // A maximized window is no film, even one with no frame over the task bar too.
+            if front.is_null() || front == GetDesktopWindow() || front == GetShellWindow() || IsZoomed(front) != 0 {
                 return false;
             }
             let mut r: RECT = std::mem::zeroed();
