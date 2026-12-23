@@ -1115,14 +1115,24 @@ fn menu_rows(settings: &Settings, quiet: bool, page: Page) -> Vec<(String, Optio
         let g = &settings.gift;
         let mut rows = vec![(t.menu_back.to_owned(), None, Choice::Back)];
         if settings.gift.opened {
-            let cat = settings.gift.wish == Some(crate::settings::Pet::Cat);
+            use crate::settings::Pet as Kind;
+            let kind = settings.gift.wish.unwrap_or(Kind::Dog);
             let (out, name) = match settings.gift.named() {
                 Some(pet) => (t.menu_pet_out.replace("{pet}", pet), t.menu_pet_rename.replace("{pet}", pet)),
-                None => ((if cat { t.menu_cat } else { t.menu_dog }).to_owned(), (if cat { t.menu_cat_name } else { t.menu_dog_name }).to_owned()),
+                None => match kind {
+                    Kind::Dog => (t.menu_dog.to_owned(), t.menu_dog_name.to_owned()),
+                    Kind::Cat => (t.menu_cat.to_owned(), t.menu_cat_name.to_owned()),
+                    Kind::Dragon => (t.menu_dragon.to_owned(), t.menu_dragon_name.to_owned()),
+                },
             };
             rows.push((out, Some(settings.gift.out), Choice::Pet));
             rows.push((name, None, Choice::PetName));
-            rows.push(((if cat { t.menu_yarn } else { t.menu_bone }).to_owned(), Some(!settings.gift.no_toy), Choice::Toy));
+            let toy = match kind {
+                Kind::Dog => t.menu_bone,
+                Kind::Cat => t.menu_yarn,
+                Kind::Dragon => t.menu_coin,
+            };
+            rows.push((toy.to_owned(), Some(!settings.gift.no_toy), Choice::Toy));
         }
         rows.extend(crate::settings::Breed::ALL.map(|b| (b.label(settings.lang).to_owned(), Some(g.opened && g.out && g.breed() == Some(b)), Choice::PetKind(b))));
         return rows;
@@ -3050,8 +3060,10 @@ impl Own {
             Own::GiftWaits => t.matheo_gift_waits,
             Own::Opened(crate::settings::Pet::Dog) => t.matheo_dog,
             Own::Opened(crate::settings::Pet::Cat) => t.matheo_cat,
+            Own::Opened(crate::settings::Pet::Dragon) => t.matheo_dragon,
             Own::AskPetName(crate::settings::Pet::Dog) => std::slice::from_ref(&t.matheo_ask_dog_name),
             Own::AskPetName(crate::settings::Pet::Cat) => std::slice::from_ref(&t.matheo_ask_cat_name),
+            Own::AskPetName(crate::settings::Pet::Dragon) => std::slice::from_ref(&t.matheo_ask_dragon_name),
             Own::PetNamed => t.matheo_pet_named,
             Own::Mess => t.matheo_mess,
             Own::Clean => t.matheo_clean,

@@ -87,10 +87,11 @@ impl Toy {
         if self.held.is_some() {
             return;
         }
-        // The yarn bounces and rolls far; the bone, not much.
+        // The yarn bounces and rolls far; the bone, not much; the coin rolls on its edge, ringing.
         let (bounce, drag, turn) = match kind {
             Kind::Dog => (0.36, 3.6, 0.045),
             Kind::Cat => (0.58, 1.1, 1.0 / 8.5),
+            Kind::Dragon => (0.42, 1.8, 1.0 / 6.5),
         };
         // The floor under where it was: a fast fall doesn't go through to the screen below.
         let from = self.at.y - 1.0;
@@ -140,6 +141,25 @@ impl Toy {
         }
         let (sin, cos) = self.spin.sin_cos();
         match kind {
+            Kind::Dragon => {
+                let (gold, rim, shine) = (c(246, 196, 58), c(196, 138, 30), c(255, 236, 150));
+                if self.floored && self.v.x == 0.0 {
+                    // Fallen flat.
+                    let mid = foot - Vec2::new(0.0, 2.0);
+                    painter.add(egui::Shape::ellipse_filled(mid + Vec2::new(0.0, 1.0), Vec2::new(7.6, 2.8), rim));
+                    painter.add(egui::Shape::ellipse_filled(mid, Vec2::new(7.2, 2.5), gold));
+                    painter.add(egui::Shape::ellipse_stroke(mid, Vec2::new(4.8, 1.6), Stroke::new(0.9, rim)));
+                } else {
+                    // On its edge, rolling: its face, a star struck on it turning.
+                    let r = 7.0;
+                    let mid = foot - Vec2::new(0.0, r);
+                    painter.circle(mid, r, gold, Stroke::new(1.3, rim));
+                    painter.circle_stroke(mid, r * 0.68, Stroke::new(0.9, rim));
+                    let star: Vec<Pos2> = (0..10).map(|k| mid + Vec2::angled(self.spin + k as f32 * std::f32::consts::TAU / 10.0) * if k % 2 == 0 { 3.4 } else { 1.5 }).collect();
+                    painter.add(egui::Shape::closed_line(star, Stroke::new(0.9, rim)));
+                    painter.circle_filled(mid + Vec2::new(-2.6, -3.0), 1.3, shine);
+                }
+            }
             Kind::Dog => {
                 let mid = foot - Vec2::new(0.0, 5.0);
                 let p = |x: f32, y: f32| mid + Vec2::new(x * cos - y * sin, x * sin + y * cos);
@@ -185,7 +205,7 @@ mod tests {
         let below = Rect::from_min_max(Pos2::new(0.0, 37.0), Pos2::new(1700.0, 1100.0));
         let above = Rect::from_min_max(Pos2::new(-100.0, -1080.0), Pos2::new(1800.0, 0.0));
         let grounds = [below, above];
-        for kind in [Kind::Dog, Kind::Cat] {
+        for kind in [Kind::Dog, Kind::Cat, Kind::Dragon] {
             for (from, v, to) in [((800.0, 1000.0), (900.0, -700.0), 1100.0), ((1600.0, 1000.0), (2400.0, 0.0), 1100.0), ((800.0, -500.0), (-600.0, 2400.0), 0.0), ((800.0, 900.0), (100.0, -2400.0), 0.0)] {
                 let mut toy = Toy::new(Pos2::new(from.0, from.1));
                 toy.hit(Vec2::new(v.0, v.1));

@@ -135,12 +135,16 @@ pub struct Strings {
     pub matheo_gift_waits: &'static [&'static str],
     pub matheo_dog: &'static [&'static str],
     pub matheo_cat: &'static [&'static str],
+    /// The baby dragon (his menu only).
+    pub matheo_dragon: &'static [&'static str],
     pub menu_dog: &'static str,
     pub menu_cat: &'static str,
+    pub menu_dragon: &'static str,
     /// Naming the pet: asked in his bubble (as your name is), his joy, his menu's rows (`{pet}`: its
     /// name).
     pub matheo_ask_dog_name: &'static str,
     pub matheo_ask_cat_name: &'static str,
+    pub matheo_ask_dragon_name: &'static str,
     pub pet_name_hint: &'static str,
     pub pet_name_ok: &'static str,
     pub matheo_pet_named: &'static [&'static str],
@@ -156,9 +160,11 @@ pub struct Strings {
     /// Its toy, out or put away.
     pub menu_bone: &'static str,
     pub menu_yarn: &'static str,
+    pub menu_coin: &'static str,
     pub menu_pet_rename: &'static str,
     pub menu_dog_name: &'static str,
     pub menu_cat_name: &'static str,
+    pub menu_dragon_name: &'static str,
 }
 
 pub static FR: Strings = Strings {
@@ -523,12 +529,19 @@ Clique dans la case et écris ton prénom :",
         "Surprise ! Un petit chaton, rien que pour toi. Il va se balader en bas de ton écran. Un clic sur lui : il adore les câlins !",
         "Miaou ! C’est un bébé chat ! Il va se promener en bas de ton écran. Clique sur lui pour le câliner, {name} !",
     ],
+    matheo_dragon: &[
+        "Regarde, {name} ! Un bébé dragon ! Il crache des petites flammes quand on le caresse. Rassure-moi, il ne mange pas les plantes ?",
+        "Un dragon ! Un vrai ! Bon, un tout petit. Clique sur lui, il adore les câlins… mais tiens tes feuilles à distance.",
+    ],
     menu_dog: "Mon chiot en balade",
     menu_cat: "Mon chaton en balade",
+    menu_dragon: "Mon bébé dragon en balade",
     matheo_ask_dog_name: "Surprise ! Un petit chiot, rien que pour toi !
 Il lui faut un nom : clique dans la case et écris-le.",
     matheo_ask_cat_name: "Surprise ! Un petit chaton, rien que pour toi !
 Il lui faut un nom : clique dans la case et écris-le.",
+    matheo_ask_dragon_name: "Un bébé dragon ! Il lui faut un nom, un nom qui fait peur !
+Clique dans la case et écris-le.",
     pet_name_hint: "Son nom",
     pet_name_ok: "C’est son nom !",
     matheo_pet_named: &[
@@ -557,9 +570,11 @@ Il lui faut un nom : clique dans la case et écris-le.",
     menu_pets: "Mon compagnon…",
     menu_bone: "Son os",
     menu_yarn: "Sa pelote",
+    menu_coin: "Sa pièce d’or",
     menu_pet_rename: "Renommer {pet}…",
     menu_dog_name: "Nommer mon chiot…",
     menu_cat_name: "Nommer mon chaton…",
+    menu_dragon_name: "Nommer mon bébé dragon…",
 };
 
 pub static EN: Strings = Strings {
@@ -924,12 +939,19 @@ Click in the box and type your name:",
         "Surprise! A little kitten, just for you. She’ll stroll along the bottom of your screen. Click on her: she loves a cuddle!",
         "Meow! It’s a kitten! She’ll wander along the bottom of your screen. Click on her for a cuddle, {name}!",
     ],
+    matheo_dragon: &[
+        "Look, {name}! A baby dragon! It puffs little flames when you pat it. Tell me it doesn’t eat plants?",
+        "A dragon! A real one! Well, a tiny one. Click on it, it loves a cuddle… but keep it away from my leaves.",
+    ],
     menu_dog: "My puppy out and about",
     menu_cat: "My kitten out and about",
+    menu_dragon: "My baby dragon out and about",
     matheo_ask_dog_name: "Surprise! A little puppy, just for you!
 It needs a name: click in the box and type it.",
     matheo_ask_cat_name: "Surprise! A little kitten, just for you!
 It needs a name: click in the box and type it.",
+    matheo_ask_dragon_name: "A baby dragon! It needs a name, a scary one!
+Click in the box and type it.",
     pet_name_hint: "Its name",
     pet_name_ok: "That’s it!",
     matheo_pet_named: &[
@@ -958,7 +980,9 @@ It needs a name: click in the box and type it.",
     menu_pets: "My companion…",
     menu_bone: "Its bone",
     menu_yarn: "Its yarn",
+    menu_coin: "Its gold coin",
     menu_pet_rename: "Rename {pet}…",
     menu_dog_name: "Name my puppy…",
     menu_cat_name: "Name my kitten…",
+    menu_dragon_name: "Name my baby dragon…",
 };
