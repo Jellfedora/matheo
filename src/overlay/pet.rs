@@ -350,6 +350,7 @@ impl Pet {
         match self.breed.kind() {
             Kind::Dog => 52.0,
             Kind::Cat => 40.0,
+            Kind::Dragon => 48.0,
         }
     }
 
@@ -433,7 +434,8 @@ impl Pet {
     /// bring him back (the puppy only: the kitten watches; asleep, it wakes up). Taken or not.
     pub(super) fn rescue(&mut self, home: Pos2, matheo: Pos2, grounds: &[Rect]) -> bool {
         let same = ground_of(home, grounds).is_some() && ground_of(home, grounds) == ground_of(matheo, grounds);
-        if self.breed.kind() != Kind::Dog || !same {
+        // The kitten only watches; the dragon brings him back too.
+        if self.breed.kind() == Kind::Cat || !same {
             return false;
         }
         self.patted = None;
@@ -507,7 +509,7 @@ impl Pet {
     /// Its next move with its toy: each once, in any order, then again.
     fn next_move(&mut self) {
         if self.bag.is_empty() {
-            self.bag = vec![Move::Back, Move::Toss, Move::Spin, Move::Zoom { home: 0.0 }, if self.kind() == Kind::Dog { Move::Shake } else { Move::Stalk }];
+            self.bag = vec![Move::Back, Move::Toss, Move::Spin, Move::Zoom { home: 0.0 }, if self.kind() == Kind::Cat { Move::Stalk } else { Move::Shake }];
             for k in (1..self.bag.len()).rev() {
                 let j = (self.roll() % (k as u64 + 1)) as usize;
                 self.bag.swap(k, j);
@@ -574,8 +576,8 @@ impl Pet {
         if !self.holds() {
             return;
         }
-        // Its toy with it: brought there quickly, not at once.
-        let dog = self.kind() == Kind::Dog;
+        // Its toy with it: brought there quickly, not at once (the bone and the coin in its mouth).
+        let dog = self.kind() != Kind::Cat;
         let mouth = Vec2::new(self.face * (17.0 + stretch(self.breed)), -14.0);
         let (what, t) = self.act;
         let (by, spin) = match what {
@@ -967,6 +969,9 @@ impl Pet {
         } else {
             paint_pet(painter, self.breed, foot + Vec2::new(shake, 0.0), self.face, pose, hop, glad, now);
         }
+        if let Some(p) = pat.filter(|_| self.kind() == Kind::Dragon && pose != Pose::Sleep) {
+            flame(painter, foot + Vec2::new(0.0, -hop), self.face, pose, p);
+        }
         if let Some(p) = pat {
             let k = p / 1.4;
             let c = foot + Vec2::new(self.face * (14.0 + stretch(self.breed)), -44.0 - 26.0 * k);
@@ -985,6 +990,31 @@ impl Pet {
                 let c = foot + Vec2::new(self.face * (16.0 + stretch(self.breed) + 8.0 * z), -20.0 - 18.0 * z);
                 painter.text(c, egui::Align2::CENTER_CENTER, "z", FontId::proportional(9.0 + 5.0 * z), Color32::from_rgb(90, 110, 150).gamma_multiply(1.0 - z));
             }
+        }
+    }
+}
+
+/// The baby dragon patted, `p` seconds on: a little flame out of its mouth, then a puff of smoke rising.
+fn flame(painter: &egui::Painter, foot: Pos2, face: f32, pose: Pose, p: f32) {
+    let (x, y) = if pose == Pose::Sit { (16.0, -21.5) } else { (21.0, -17.5) };
+    let mouth = foot + Vec2::new(face * x, y);
+    if p < 0.8 {
+        let out = smooth(p / 0.15) * smooth((0.8 - p) / 0.2);
+        for k in (0..7).rev() {
+            let f = k as f32 / 6.0;
+            let flicker = ((p * 40.0 + k as f32 * 1.7).sin()) * 1.2 * f;
+            let c = mouth + Vec2::new(face * (3.0 + 17.0 * f * out), -1.5 * f + flicker);
+            let r = (1.6 + 3.6 * f) * out;
+            let (red, green) = (255, 236 - (150.0 * f) as u8);
+            painter.circle_filled(c, r, Color32::from_rgba_unmultiplied(red, green, 60, (240.0 * (1.0 - 0.45 * f)) as u8));
+        }
+        painter.circle_filled(mouth + Vec2::new(face * 4.0, -0.4), 1.8 * out, Color32::from_rgb(255, 250, 210));
+    } else {
+        // Two little puffs, rising and fading.
+        let k = ((p - 0.8) / 0.6).min(1.0);
+        for (dx, dy, r) in [(6.0f32, 0.0f32, 3.0f32), (10.0, -4.0, 2.2)] {
+            let c = mouth + Vec2::new(face * (dx + 4.0 * k), dy - 16.0 * k);
+            painter.circle_filled(c, r + 2.0 * k, Color32::from_rgba_unmultiplied(170, 170, 178, (150.0 * (1.0 - k)) as u8));
         }
     }
 }
@@ -1172,6 +1202,12 @@ fn coat(breed: Breed) -> Coat {
             let (fur, dark, light) = (c(224, 172, 108), c(46, 32, 26), c(248, 226, 188));
             Coat { fur, dark, light, eye: c(142, 196, 84), far: c(188, 136, 80), leg: fur, paw: c(236, 190, 130), ear: fur, tail: fur, tip: dark }
         }
+        // Green scales, a cream belly, amber eyes; its horns (`ear`) cream, its spikes and the tip
+        // of its tail dark green.
+        Breed::Dragon => {
+            let (fur, dark, light) = (c(112, 188, 96), c(58, 128, 72), c(246, 224, 156));
+            Coat { fur, dark, light, eye: c(250, 182, 44), far: c(82, 152, 78), leg: fur, paw: c(92, 164, 84), ear: c(250, 236, 196), tail: fur, tip: dark }
+        }
     }
 }
 
@@ -1187,6 +1223,7 @@ pub(super) fn paint_pet(painter: &egui::Painter, breed: Breed, foot: Pos2, face:
 #[allow(clippy::too_many_arguments)]
 fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32, pose: Pose, hop: f32, glad: bool, now: f64, turn: f32) {
     let dog = breed.kind() == Kind::Dog;
+    let dragon = breed.kind() == Kind::Dragon;
     let long = stretch(breed);
     let Coat { fur, dark, light, eye, far, leg: limb, paw, ear, tail, tip } = coat(breed);
     let (sin, cos) = (turn * face).sin_cos();
@@ -1245,14 +1282,60 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
     let ink = Color32::from_rgb(40, 40, 48);
     // Its shadow, smaller off the floor.
     painter.add(egui::Shape::ellipse_filled(foot, Vec2::new(15.0 + long, 3.0) * (1.0 - hop / 40.0).max(0.4), Color32::from_black_alpha(50)));
-    let wag = (now as f32 * if dog { 11.0 } else { 3.0 }).sin();
+    let wag = (now as f32 * if dog { 11.0 } else if dragon { 5.0 } else { 3.0 }).sin();
+    // The dragon's: a spike pointing out from (x, y) along (nx, ny); its wing from its shoulder at
+    // (x, y), backwards and up, `open` from folded (0) to spread (1); the arrow at the tip of its
+    // tail at (x, y), pointing from (fx, fy).
+    let spike = |x: f32, y: f32, nx: f32, ny: f32| {
+        tri((x - ny * 2.2, y + nx * 2.2), (x + nx * 4.2, y + ny * 4.2), (x + ny * 2.2, y - nx * 2.2), dark);
+    };
+    let wing = |x: f32, y: f32, open: f32, skin: Color32| {
+        let root = (x, y);
+        let tips = [(x - 2.0 - 4.0 * (1.0 - open), y - 6.0 - 12.0 * open), (x - 10.0 + 2.0 * (1.0 - open), y - 3.0 - 9.0 * open), (x - 15.0 + 4.0 * (1.0 - open), y - 4.0 * open)];
+        let sag = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) / 2.0 * 0.75 + root.0 * 0.25, (a.1 + b.1) / 2.0 * 0.75 + root.1 * 0.25);
+        let back = (x - 8.0, y + 1.5);
+        let edge = [tips[0], sag(tips[0], tips[1]), tips[1], sag(tips[1], tips[2]), tips[2], back];
+        for w in edge.windows(2) {
+            tri(root, w[0], w[1], skin);
+        }
+        for (k, tip) in tips.into_iter().enumerate() {
+            painter.line_segment([at(root.0, root.1), at(tip.0, tip.1)], Stroke::new(if k == 0 { 1.8 } else { 0.9 }, dark));
+        }
+        painter.circle_filled(at(tips[0].0, tips[0].1), 1.0, dark);
+    };
+    let arrow = |x: f32, y: f32, fx: f32, fy: f32| {
+        let d = Vec2::new(x - fx, y - fy).normalized();
+        let n = Vec2::new(-d.y, d.x);
+        let p = |a: f32, b: f32| (x + d.x * a + n.x * b, y + d.y * a + n.y * b);
+        tri(p(-1.5, 3.4), p(6.0, 0.0), p(-1.5, -3.4), tip);
+        tri(p(-1.5, 3.4), p(0.8, 0.0), p(-1.5, -3.4), tip);
+    };
+    let skin = Color32::from_rgb(150, 212, 126);
+    let flap = match pose {
+        Pose::Jump | Pose::Run(_) => 0.5 + 0.5 * (now as f32 * 16.0).sin(),
+        Pose::Walk(_) | Pose::Tug(..) => 0.3 + 0.12 * (now as f32 * 5.0).sin(),
+        _ => 0.08,
+    };
     let sleeping = pose == Pose::Sleep;
     let blush = Color32::from_rgba_unmultiplied(244, 130, 150, 110);
     // Its head, a baby's: big and round, centred at (hx, hy); ears, face, big shiny eyes set low, a
     // little nose, pink cheeks.
     let head = |hx: f32, hy: f32| {
         let h = |x: f32, y: f32| (hx + x, hy + y);
-        if breed == Breed::SharPei {
+        if dragon {
+            // Two little horns, curving back; a spiky frill behind its cheek.
+            tri(h(-7.0, -7.5), h(-12.5, -17.0), h(-2.5, -10.5), ear);
+            tri(h(0.5, -10.8), h(-2.0, -20.0), h(5.0, -9.8), ear);
+            tri(h(-11.5, -3.0), h(-17.0, -6.5), h(-10.5, 2.0), dark);
+            tri(h(-11.0, 1.5), h(-15.5, 4.0), h(-9.0, 5.5), dark);
+            oval(hx, hy, 12.0, 11.0, fur);
+            // A round snout, two nostrils, a big smile.
+            oval(hx + 6.2, hy + 5.0, 7.4, 4.8, fur);
+            oval(hx + 5.0, hy + 7.4, 6.4, 2.4, light);
+            painter.circle_filled(at(hx + 10.6, hy + 3.0), 0.9, dark);
+            painter.circle_filled(at(hx + 7.6, hy + 2.6), 0.9, dark);
+            curve(&[(hx + 1.6, hy + 7.0), (hx + 6.4, hy + 9.4), (hx + 12.0, hy + 6.6)], 1.0, dark);
+        } else if breed == Breed::SharPei {
             // Tiny folded ears, folds all over its forehead, a big padded muzzle.
             oval(hx, hy, 12.6, 11.2, fur);
             tri(h(-11.4, -6.8), h(-4.6, -11.2), h(-9.6, -1.6), ear);
@@ -1383,6 +1466,9 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
         } else if breed == Breed::Dachshund {
             // All black, level, well apart above its muzzle: ringed and close together, it squinted.
             (2.8, ink, [(-3.4, -1.0), (4.6, -1.0)])
+        } else if dragon {
+            // Above its snout.
+            (3.4, eye, [(-3.6, -1.4), (3.4, -2.0)])
         } else { (r, eye, [(-3.0, 0.8), (4.2, 0.5)])
         };
         for (x, y) in eyes {
@@ -1404,7 +1490,7 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
     // Stubby legs and round paws.
     let leg = |x: f32, swing: f32, color: Color32, paw: Color32| {
         let toe = (x + swing * 3.5, -1.5);
-        painter.line_segment([at(x, -8.0), at(toe.0, toe.1)], Stroke::new(if dog { 5.4 } else { 4.8 }, color));
+        painter.line_segment([at(x, -8.0), at(toe.0, toe.1)], Stroke::new(if dog || dragon { 5.4 } else { 4.8 }, color));
         if breed == Breed::Bengal {
             // Its black bands.
             for k in [0.35f32, 0.7] {
@@ -1443,10 +1529,17 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
             // Its legs, the far ones darker; a trot (diagonal pairs together); tucked in the air.
             leg(-6.0 - long + tuck * 2.0, s - tuck, far, far);
             leg(7.5 + long - tuck * 2.0, -s + tuck, far, far);
+            if dragon {
+                wing(4.0, -17.0, flap * 0.9, far);
+            }
             // Its little tail: a fluffy curl (the dog's, wagging), up and swaying (the cat's).
             if long > 0.0 {
                 // Thin and straight, up in the air.
                 curve(&[(-6.0 - long, -10.0), (-14.0 - long, -11.0), (-19.0 - long, -20.0 + wag * 2.5)], 3.2, tail);
+            } else if dragon {
+                // Long, out behind, swaying, its arrow at the end.
+                curve(&[(-8.0, -10.0), (-19.0, -7.0), (-24.0, -13.0 + wag * 2.5)], 5.0, tail);
+                arrow(-24.0, -13.0 + wag * 2.5, -19.0, -7.0);
             } else if dog {
                 curve(&[(-9.0, -12.0), (-17.0, -18.0 + wag * 2.0), (-11.0, -22.0 + wag * 1.5)], 5.6, tail);
                 painter.circle_filled(at(-11.0, -22.0 + wag * 1.5), 2.8, tip);
@@ -1464,8 +1557,18 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                 };
                 sausage((-3.0 - long, -9.5), mid, (3.0 + long, -10.5));
             } else {
-                oval(0.0, -11.0, if dog { 11.5 } else { 10.5 }, 7.5, fur);
-                oval(1.0, -8.5, if dog { 8.5 } else { 7.5 }, 3.8, light);
+                oval(0.0, -11.0, if dog || dragon { 11.5 } else { 10.5 }, 7.5, fur);
+                oval(1.0, -8.5, if dog || dragon { 8.5 } else { 7.5 }, 3.8, light);
+            }
+            if dragon {
+                // The scales of its belly; spikes down its back; its near wing over it.
+                for x in [-4.0f32, 0.0, 4.0] {
+                    painter.line_segment([at(x + 1.0, -10.6), at(x + 1.4, -5.6)], Stroke::new(0.9, Color32::from_rgb(222, 190, 112)));
+                }
+                spike(-7.5, -16.8, -0.35, -0.94);
+                spike(-3.0, -18.2, -0.1, -1.0);
+                spike(1.5, -18.3, 0.05, -1.0);
+                wing(2.0, -15.5, flap, skin);
             }
             folds(&[(-6.0, -13.0, 2.8), (-1.0, -13.2, 3.6)]);
             rosettes(&[(-6.8, -12.5, 2.1), (-2.6, -15.2, 2.1), (-2.4, -10.8, 1.8), (1.8, -13.0, 2.0)]);
@@ -1486,6 +1589,9 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
             // Its tail along the floor, its tip moving.
             if long > 0.0 {
                 curve(&[(-6.0 - long, -3.0), (-15.0 - long, -1.5), (-19.0 - long, -7.0 + wag * 2.5)], 3.2, tail);
+            } else if dragon {
+                curve(&[(-8.0, -3.0), (-18.0, -1.5), (-21.0, -7.0 + wag * 2.5)], 5.0, tail);
+                arrow(-21.0, -7.0 + wag * 2.5, -18.0, -1.5);
             } else if dog {
                 curve(&[(-8.0, -3.0), (-16.0, -2.0), (-15.0, -8.0 + wag * 2.5)], 5.6, tail);
                 painter.circle_filled(at(-15.0, -8.0 + wag * 2.5), 2.8, tip);
@@ -1497,15 +1603,27 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                 // Its rump on the floor, far behind its front.
                 sausage((-long, -6.5), -9.0, (long + 1.0, -14.0));
             } else {
+                if dragon {
+                    wing(-1.0, -18.0, 0.15, far);
+                }
                 oval(-3.5, -6.5, 8.0, 6.5, fur);
                 oval(0.0, -13.0, 8.5, 9.5, fur);
                 oval(3.0, -11.5, 4.5, 6.5, light);
+            }
+            if dragon {
+                for y in [-15.0f32, -11.5, -8.0] {
+                    painter.line_segment([at(1.0, y), at(5.0, y + 0.3)], Stroke::new(0.9, Color32::from_rgb(222, 190, 112)));
+                }
+                spike(-7.0, -18.0, -0.75, -0.66);
+                spike(-8.6, -12.5, -1.0, -0.15);
+                spike(-10.8, -6.5, -0.98, 0.2);
+                wing(-2.0, -16.5, flap, skin);
             }
             folds(&[(-6.4, -7.0, 3.0), (-3.0, -11.5, 3.6)]);
             rosettes(&[(-7.6, -7.0, 2.2), (-3.4, -5.0, 2.0), (-4.8, -11.0, 2.1), (-2.2, -14.6, 1.8)]);
             spots(&[(-7.5, -6.5, 2.0), (-4.5, -11.5, 1.6), (-3.0, -4.5, 1.2)]);
             for x in [2.0 + long, 6.5 + long] {
-                painter.line_segment([at(x, -10.0), at(x, -2.0)], Stroke::new(if dog { 5.4 } else { 4.8 }, limb));
+                painter.line_segment([at(x, -10.0), at(x, -2.0)], Stroke::new(if dog || dragon { 5.4 } else { 4.8 }, limb));
                 if breed == Breed::Bengal {
                     for y in [-7.6f32, -4.8] {
                         painter.line_segment([at(x - 2.2, y + 0.4), at(x + 1.6, y - 0.4)], Stroke::new(1.2, dark));
@@ -1522,6 +1640,13 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
             } else {
                 oval(0.0, -6.5, 13.5, 6.5, fur);
             }
+            if dragon {
+                // Its spikes, its wing folded over it.
+                for (x, nx) in [(-7.0f32, -0.3f32), (-2.0, -0.1), (3.0, 0.1)] {
+                    spike(x, -12.4, nx, -0.95);
+                }
+                wing(4.0, -9.5, 0.0, skin);
+            }
             folds(&[(-8.0, -7.4, 2.8), (-3.4, -7.8, 3.4)]);
             rosettes(&[(-9.0, -6.2, 2.1), (-5.0, -9.6, 2.1), (-3.6, -5.2, 2.0), (-0.6, -9.4, 1.8)]);
             spots(&[(-8.0, -7.0, 2.0), (-3.5, -10.0, 1.6), (-3.5, -5.0, 1.3)]);
@@ -1537,8 +1662,11 @@ fn paint_pet_turned(painter: &egui::Painter, breed: Breed, foot: Pos2, face: f32
                 // Too far from its nose: just lying behind it.
                 curve(&[(-10.0 - long, -4.0), (-16.0 - long, 0.0), (-21.0 - long, -2.0)], 3.2, tail);
             } else {
-                curve(&[(-13.0, -4.0), (-3.0, 3.0), (10.0, -1.5)], if dog { 5.6 } else { 4.6 }, tail);
+                curve(&[(-13.0, -4.0), (-3.0, 3.0), (10.0, -1.5)], if dog { 5.6 } else if dragon { 5.0 } else { 4.6 }, tail);
                 rings(&[(-6.0, -0.8), (1.5, 0.0), (10.0, -1.5)]);
+                if dragon {
+                    arrow(11.0, -1.8, -3.0, 3.0);
+                }
             }
             if dog && long == 0.0 {
                 painter.circle_filled(at(10.0, -1.5), 2.8, tip);
@@ -1559,8 +1687,9 @@ pub(super) fn paint_pet_gallery(painter: &egui::Painter, area: Rect, now: f64) {
     painter.rect_filled(Rect::from_min_max(Pos2::new(left - step / 2.0, y - 80.0), Pos2::new(left + step * 10.5, y + 380.0)), 14.0, Color32::from_rgba_unmultiplied(30, 32, 40, 200));
     let poses = [(Pose::Walk(now as f32 * 8.0), false), (Pose::Sit, false), (Pose::Sit, true), (Pose::Sleep, false), (Pose::Jump, false)];
     for breed in Breed::ALL {
-        let block = usize::from(breed.kind() == Kind::Cat);
-        let row = Breed::ALL.iter().filter(|b| b.kind() == breed.kind()).position(|&b| b == breed).unwrap_or(0);
+        // The puppies on the left; the kittens on the right, the dragon under them.
+        let block = usize::from(breed.kind() != Kind::Dog);
+        let row = Breed::ALL.iter().filter(|b| (b.kind() == Kind::Dog) == (breed.kind() == Kind::Dog)).position(|&b| b == breed).unwrap_or(0);
         for (k, (pose, glad)) in poses.into_iter().enumerate() {
             let foot = Pos2::new(left + step * (k + block * 5) as f32, y + row as f32 * 70.0);
             paint_pet(painter, breed, foot, if k % 2 == 0 { 1.0 } else { -1.0 }, pose, 0.0, glad, now);

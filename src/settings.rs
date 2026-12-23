@@ -85,8 +85,10 @@ pub(crate) struct Gift {
     pub opened: bool,
     pub out: bool,
     pub name: Option<String>,
-    /// The name of the other one (the kitten's while it's a puppy), kept for when it's back.
+    /// Before the dragon: the name of the other one (the kitten's while it's a puppy); now in `kept`.
     pub other: Option<String>,
+    /// The names of the others, kept for when they're back.
+    pub kept: Vec<(Pet, String)>,
     /// The puppy's breed and the kitten's, as last chosen (none yet: the gift's own).
     pub dog: Option<Breed>,
     pub cat: Option<Breed>,
@@ -95,16 +97,32 @@ pub(crate) struct Gift {
 }
 
 impl Gift {
-    /// The pet wished for: the puppy and the kitten each keep their own name, whatever the breed.
+    /// The pet wished for: the puppy, the kitten and the dragon each keep their own name, whatever
+    /// the breed.
     pub fn wish(&mut self, breed: Breed) {
         let kind = breed.kind();
-        if self.wish.is_some_and(|w| w != kind) {
-            std::mem::swap(&mut self.name, &mut self.other);
+        if let Some(was) = self.wish.filter(|&w| w != kind) {
+            // From before the dragon: the puppy's or the kitten's, whichever it wasn't.
+            if let Some(other) = self.other.take() {
+                self.keep(if was == Pet::Dog { Pet::Cat } else { Pet::Dog }, Some(other));
+            }
+            let back = self.kept.iter().position(|(k, _)| *k == kind).map(|i| self.kept.remove(i).1);
+            let going = std::mem::replace(&mut self.name, back);
+            self.keep(was, going);
         }
         self.wish = Some(kind);
         match kind {
             Pet::Dog => self.dog = Some(breed),
             Pet::Cat => self.cat = Some(breed),
+            Pet::Dragon => {}
+        }
+    }
+
+    /// `name` kept for `kind`, for when it's back.
+    fn keep(&mut self, kind: Pet, name: Option<String>) {
+        self.kept.retain(|(k, _)| *k != kind);
+        if let Some(name) = name {
+            self.kept.push((kind, name));
         }
     }
 
@@ -119,6 +137,7 @@ impl Gift {
         self.wish.map(|kind| match kind {
             Pet::Dog => self.dog.filter(|b| b.kind() == Pet::Dog).unwrap_or(Breed::Husky),
             Pet::Cat => self.cat.filter(|b| b.kind() == Pet::Cat).unwrap_or(Breed::Ginger),
+            Pet::Dragon => Breed::Dragon,
         })
     }
 
@@ -164,12 +183,13 @@ impl Mess {
     }
 }
 
-/// The pet in his gift: a puppy or a kitten.
+/// The pet in his gift: a puppy or a kitten; from his menu, a baby dragon too.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Pet {
     Dog,
     Cat,
+    Dragon,
 }
 
 /// The pet's breed, chosen from his menu (in the gift: a husky, a ginger kitten).
@@ -186,15 +206,17 @@ pub(crate) enum Breed {
     Siamese,
     Chartreux,
     Bengal,
+    Dragon,
 }
 
 impl Breed {
-    pub const ALL: [Breed; 10] = [Breed::Husky, Breed::Golden, Breed::Dalmatian, Breed::Beauceron, Breed::Dachshund, Breed::SharPei, Breed::Ginger, Breed::Siamese, Breed::Chartreux, Breed::Bengal];
+    pub const ALL: [Breed; 11] = [Breed::Husky, Breed::Golden, Breed::Dalmatian, Breed::Beauceron, Breed::Dachshund, Breed::SharPei, Breed::Ginger, Breed::Siamese, Breed::Chartreux, Breed::Bengal, Breed::Dragon];
 
     pub fn kind(self) -> Pet {
         match self {
             Breed::Husky | Breed::Golden | Breed::Dalmatian | Breed::Beauceron | Breed::Dachshund | Breed::SharPei => Pet::Dog,
             Breed::Ginger | Breed::Siamese | Breed::Chartreux | Breed::Bengal => Pet::Cat,
+            Breed::Dragon => Pet::Dragon,
         }
     }
 
@@ -221,6 +243,8 @@ impl Breed {
             (Breed::Chartreux, Lang::En) => "Chartreux kitten",
             (Breed::Bengal, Lang::Fr) => "Chaton bengal",
             (Breed::Bengal, Lang::En) => "Bengal kitten",
+            (Breed::Dragon, Lang::Fr) => "Bébé dragon",
+            (Breed::Dragon, Lang::En) => "Baby dragon",
         }
     }
 }
@@ -319,6 +343,27 @@ mod tests {
         assert_eq!((gift.breed(), gift.named()), (Some(Breed::Golden), Some("Rex")));
         gift.choose(Breed::Chartreux);
         assert_eq!((gift.breed(), gift.named()), (Some(Breed::Chartreux), Some("Neige")));
+        // The dragon: its own name, and each of the others' kept.
+        gift.choose(Breed::Dragon);
+        assert_eq!((gift.wish, gift.named()), (Some(Pet::Dragon), None));
+        gift.name = Some("Flammèche".to_owned());
+        gift.choose(Breed::Husky);
+        assert_eq!(gift.named(), Some("Rex"));
+        gift.choose(Breed::Dragon);
+        assert_eq!(gift.named(), Some("Flammèche"));
+        gift.choose(Breed::Siamese);
+        assert_eq!(gift.named(), Some("Neige"));
+    }
+
+    #[test]
+    fn the_other_name_from_before_the_dragon_kept() {
+        let mut gift: Gift = serde_json::from_str(r#"{"wish":"dog","opened":true,"out":true,"name":"Rex","other":"Neige"}"#).unwrap();
+        gift.choose(Breed::Dragon);
+        assert_eq!((gift.named(), gift.other.as_deref()), (None, None));
+        gift.choose(Breed::Ginger);
+        assert_eq!(gift.named(), Some("Neige"));
+        gift.choose(Breed::Husky);
+        assert_eq!(gift.named(), Some("Rex"));
     }
 
     #[test]
