@@ -2668,20 +2668,23 @@ impl eframe::App for Overlay {
                 .with_resizable(false)
                 .with_position(screen.min)
                 .with_inner_size(screen.size());
-            // Typing your name: the keys taken by this window, a few frames (see `take_keys`).
+            let id = egui::ViewportId::from_hash_of(("matheo-screen", i));
+            // Typing a name: the keys taken by this window, a few frames (see `take_keys`). Asked from
+            // here, not as the window draws: a command asks for the window to be drawn again, which sent
+            // it again, without end (this pass, which counts the frames, never came back: he froze).
             let keys_here = his && naming.as_ref().and_then(|n| n.keys).is_some_and(|k| k < 3);
             if keys_here {
                 take_keys(&title);
+                ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
             }
             // Windows places a new window with the scale of the screen it was made on: put over its
             // screen in that screen's pixels, at each pass (see `crate::place`).
             #[cfg(windows)]
             crate::place::put(&title, screen);
-            let id = egui::ViewportId::from_hash_of(("matheo-screen", i));
             let (scene, drawn) = (self.scene.clone(), self.drawn.clone());
             ctx.show_viewport_deferred(id, builder, move |ui, _| {
                 let Ok(scene) = scene.lock() else { return };
-                let out = draw_screen(ui, &scene, i, screen, keys_here);
+                let out = draw_screen(ui, &scene, i, screen);
                 // A key typed: read at once (else at the next pass, up to a quarter of a second).
                 if !out.typed_keys.is_empty() {
                     ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
@@ -2845,14 +2848,11 @@ fn lies_on(at: Pos2, screen: Rect) -> bool {
 }
 
 /// Draws in the window over screen `i` (`screen`) what is on it.
-fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect, keys_here: bool) -> Drawn {
+fn draw_screen(ui: &mut Ui, sc: &Scene, i: usize, screen: Rect) -> Drawn {
     let now = sc.now;
     let t = sc.lang.strings();
     let his = sc.plant_on == Some(i);
     ui.set_cursor_icon(sc.cursor);
-    if keys_here {
-        ui.send_viewport_cmd(egui::ViewportCommand::Focus);
-    }
     // Drawn from where the window really is (macOS slides a new one under the menu bar).
     let origin = window_origin(ui, screen.min);
     let painter = ui.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("matheo")));
