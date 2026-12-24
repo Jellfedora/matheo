@@ -2,6 +2,12 @@
 
 Les nouveautés de chaque version de Mathéo. La section d'une version sert aussi de notes à sa page de téléchargement.
 
+## [0.7.0] - 2026-12-24
+
+- **Un bébé dragon** rejoint ses compagnons (clic droit, « Mon compagnon… ») : écailles vertes, petites cornes, ailes qui battent, et une petite flamme quand tu le caresses. Il a son jouet, une pièce d’or, et ramène Mathéo quand tu le lances loin, comme le chien. Merci à Jonathan !
+- **Chacun son nom** : le chien, le chat et le dragon gardent chacun le leur quand tu passes de l’un à l’autre.
+- **Corrigé** : Mathéo ne se fige plus quand tu cliques dans la case pour donner un nom à son compagnon. Merci encore à Jonathan !
+
 ## [0.6.1] - 2026-12-22
 
 - **De nouvelles races** pour son compagnon : teckel (démesurément long), shar-pei (tout plissé) et bengal. Le husky est maintenant noir et blanc, aux yeux marron.
